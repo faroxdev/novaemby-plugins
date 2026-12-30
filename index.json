@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "name": "NovaMesh",
+  "plugins": [
+    {
+      "id": "novamesh",
+      "name": "NovaMesh",
+      "description": "与好友对比电影、整剧和单集。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
+      "author": "faroxdev",
+      "homepage": "https://github.com/faroxdev/NovaMesh",
+      "versions": [
+        {
+          "version": "0.2.0-beta.1",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/NovaMesh/releases/download/novamesh-v0.2.0-beta.1/novamesh-0.2.0-beta.1.zip",
+          "sha256": "b41b8fad0817e57306eddac489ed157f131fbb8cdecf9d7ee28d11bac32b4562",
+          "size": 14074559,
+          "changelog": "首个公开测试版。安装后请从 NovaMesh 页面设置主机名和外网地址，勾选实体库，再粘贴好友邀请链接。\n\n- 默认手动同步，支持电影、整剧、按季缺集和多好友合并。\n- 每位好友独立设置季集和海报权限。仅比对片单无需 CloudDrive2。\n- 可选的 CD2 秒传须逐部授权、预览并确认。首次使用请在独立接收目录验证。\n- NovaEmby MCP 可通过「NovaMesh 配置检查」查看下一步。",
+          "releasedAt": 1798648920
+        }
+      ]
+    }
+  ]
+}
