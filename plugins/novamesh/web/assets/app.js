@@ -367,16 +367,11 @@ document.addEventListener("click", event => {
   if (!target) return;
   const record = target.closest(".record");
   const cover = record.querySelector(".cover");
+  const dialog = byID("work-detail");
   byID("work-title").textContent = cover.dataset.title;
   byID("work-info").textContent = cover.dataset.info;
   const body = byID("work-body");
   body.replaceChildren();
-  const image = cover.querySelector("img.loaded");
-  if (image) {
-    // Reuse the already decoded thumbnail on a no-store page.
-    body.append(image);
-    byID("work-detail").addEventListener("close", () => cover.append(image), {once:true});
-  }
   const sources = document.createElement("div");
   sources.className = "sources";
   for (const row of record.querySelectorAll(".source-item")) {
@@ -391,7 +386,20 @@ document.addEventListener("click", event => {
     sources.append(item);
   }
   body.append(sources);
-  byID("work-detail").showModal();
+  dialog.showModal();
+  const image = cover.querySelector("img");
+  if (image) {
+    // Reuse the card's request, even when the thumbnail arrives after opening.
+    const attach = () => {
+      if (dialog.open && sources.parentElement === body) body.prepend(image);
+    };
+    if (image.classList.contains("loaded")) attach();
+    else image.addEventListener("load", attach, {once:true});
+    dialog.addEventListener("close", () => {
+      image.removeEventListener("load", attach);
+      if (image.parentElement === body) cover.append(image);
+    }, {once:true});
+  }
 });
 
 // Each title has exactly one source in a batch.
