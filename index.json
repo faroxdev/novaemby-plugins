@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/NovaMesh",
       "versions": [
         {
+          "version": "0.2.1",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/NovaMesh/releases/download/novamesh-v0.2.1/novamesh-0.2.1.zip",
+          "sha256": "54b33f20171fd0eb1b8783ddb329d0074ef95721b123b2bf3b1f1b4542a71bbb",
+          "size": 14073695,
+          "changelog": "修复网速较慢时详情页缺少海报的问题。点开电影或剧集后可以先看缺集，图片加载好会自动显示。关闭详情或切换作品时，迟到的图片不会出现在其他作品里。\n\n沿用原来的图片请求和好友授权，不增加请求次数。升级后保留选库、配对和同步设置。",
+          "releasedAt": 1798650383
+        },
+        {
           "version": "0.2.0",
           "protocol": 1,
           "minServerVersion": "0.18.13",
