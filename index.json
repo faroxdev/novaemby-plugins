@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/NovaMesh",
       "versions": [
         {
+          "version": "0.2.0",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/NovaMesh/releases/download/novamesh-v0.2.0/novamesh-0.2.0.zip",
+          "sha256": "960d9da19b81df0fbe9bcc84ab2398ba289b8c1a95524572a9b50f05d581fb47",
+          "size": 14106104,
+          "changelog": "首个正式版。管理员打开 NovaMesh，设置主机、选择媒体库，再用邀请链接配对。已有上传版可直接从本仓库更新。\n\n- 「本机待补」和「好友待补」分别列出缺少的电影、整剧和单集。支持列表、海报及多好友合并。\n- 默认手动同步，支持中途停止。选库自动跳过虚拟库。双方配对、目录、权限和任务记录保存在本机。\n- 仅比片单无需 CD2。可选的秒传需逐部授权并由接收方预览确认，遇到原片读取请求会中止。\n- 已接入 NovaEmby MCP 的助手可运行手动任务 Plugin_novamesh_SetupGuide，查看配置建议。",
+          "releasedAt": 1798649719
+        },
+        {
           "version": "0.2.0-beta.1",
           "protocol": 1,
           "minServerVersion": "0.18.13",
