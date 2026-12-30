@@ -1,0 +1,44 @@
+{{define "head"}}<!doctype html>
+<html lang="zh-Hans" data-base="{{base}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141415">
+<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"attributesToSettle":["class","width","height"],"historyCacheSize":0}'>
+<title>{{.}} · {{brandName}}</title>
+<link rel="icon" type="image/svg+xml" href="{{base}}/assets/mark.svg">
+<link rel="preload" href="{{base}}/assets/interface.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{base}}/assets/style.css">
+<script src="{{base}}/assets/htmx.min.js" defer></script>
+<script src="{{base}}/assets/app.js" defer></script>
+</head>{{end}}
+{{define "icon"}}<svg class="icon" aria-hidden="true" focusable="false"><use href="{{base}}/assets/icons.svg#{{.}}"></use></svg>{{end}}
+{{define "brand"}}<span class="brand"><img src="{{base}}/assets/mark.svg" width="36" height="32" alt="">{{brandName}}</span>{{end}}
+{{define "start"}}
+{{template "head" .Active}}
+<body>
+<div class="shell">
+<aside id="rail">
+  <div class="rail-head"><a href="{{base}}/" aria-label="{{brandName}} 首页">{{template "brand"}}</a>
+    <button type="button" class="quiet square mobile" aria-label="导航菜单" id="toggle-nav" aria-controls="rail-body" aria-expanded="false">{{template "icon" "menu"}}</button>
+  </div>
+  <div id="rail-body">
+    <nav aria-label="主导航">
+      <a href="{{base}}/" {{if eq .Active "补库"}}aria-current="page"{{end}}>{{template "icon" "clapperboard"}}补库</a>
+      <a href="{{base}}/friends" {{if eq .Active "好友"}}aria-current="page"{{end}}>{{template "icon" "users-round"}}好友</a>
+      <a href="{{base}}/tasks" {{if eq .Active "任务"}}aria-current="page"{{end}}>{{template "icon" "list-video"}}任务</a>
+      <a href="{{base}}/settings" {{if eq .Active "设置"}}aria-current="page"{{end}}>{{template "icon" "settings-2"}}设置</a>
+    </nav>
+    <div class="account">
+      <div class="identity"><span class="avatar">{{template "icon" "server"}}</span><div><strong>{{.Node}}</strong><small>本机</small></div></div>
+    </div>
+  </div>
+</aside>
+<main class="workspace">
+<div id="updates" hx-get="{{base}}/updates" hx-trigger="load, every 60s"></div>
+{{end}}
+{{define "finish"}}</main></div>
+<dialog id="folder"><form method="dialog" class="summary"><h2>选择 CD2 目录</h2><button class="quiet square" aria-label="关闭">{{template "icon" "x"}}</button></form>
+<code id="location"></code><input id="folder-filter" type="search" placeholder="筛选当前目录"><div id="folder-list"></div><div class="savebar"><button id="up">上一级</button><button id="choose" class="primary">使用当前目录</button></div></dialog>
+</body></html>{{end}}
+{{define "changes"}}<div class="notice" role="status">{{.}} <a href="{{base}}/">查看</a><button class="quiet square" hx-post="{{base}}/updates" hx-target="#updates" aria-label="已读">{{template "icon" "x"}}</button></div>{{end}}

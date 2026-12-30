@@ -1,0 +1,231 @@
+{
+  "id": "novamesh",
+  "name": "NovaMesh",
+  "version": "0.2.0-beta.1",
+  "protocol": 1,
+  "dynamicLibraries": true,
+  "minServerVersion": "0.18.13",
+  "description": "与好友对比电影、整剧和单集。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
+  "author": "faroxdev",
+  "homepage": "https://github.com/faroxdev/NovaMesh",
+  "page": {
+    "title": "NovaMesh",
+    "path": "/novamesh",
+    "icon": "film"
+  },
+  "entry": {
+    "linux/amd64": "bin/novamesh-linux-amd64",
+    "linux/arm64": "bin/novamesh-linux-arm64"
+  },
+  "config": [
+    {
+      "key": "cd2URL",
+      "type": "string",
+      "label": "CloudDrive2 服务地址",
+      "description": "只比片单可留空。填写 NovaEmby 能访问的地址，含协议和端口。保存时验证密钥，失败保留原配置。配置指引见计划任务「NovaMesh 配置检查」。",
+      "placeholder": "http://192.168.1.10:19798"
+    },
+    {
+      "key": "cd2ReadKey",
+      "type": "secret",
+      "label": "分享文件给好友（CD2 只读密钥）",
+      "description": "只接收文件可留空。需允许读取根目录和分享目录。保存时仅读取根目录，不扫描子目录。",
+      "maxLength": 16384
+    },
+    {
+      "key": "cd2WriteKey",
+      "type": "secret",
+      "label": "接收好友的文件（CD2 读写密钥）",
+      "description": "只分享文件可留空。与分享密钥分开，需能读根目录并读写接收目录。保存时只读验证，不测试写入。",
+      "maxLength": 16384
+    }
+  ],
+  "tasks": [
+    {
+      "key": "SetupGuide",
+      "name": "NovaMesh 配置检查",
+      "description": "只读检查设置并给出下一步。无定时触发，不扫描媒体库、不连接好友或网盘。NovaEmby MCP 可用 run_scheduled_task 运行，结果见任务记录或插件日志。",
+      "defaultEnabled": true,
+      "defaultTriggers": []
+    },
+    {
+      "key": "CatalogSync",
+      "name": "同步互补片库",
+      "description": "更新本机和好友片单。需先在 NovaMesh「设置 → 主机与同步」选择自动同步。",
+      "defaultEnabled": false,
+      "defaultTriggers": [{"type": "interval", "intervalMinutes": 60}]
+    }
+  ],
+  "events": [
+    "library.scan_finished",
+    "metadata.item_ready",
+    "library.items_deleted",
+    "library.versions_changed",
+    "library.created",
+    "library.updated",
+    "library.deleted"
+  ],
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/novamesh",
+      "auth": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/poster",
+      "auth": "admin",
+      "timeoutSec": 10
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/v1/poster",
+      "auth": "none",
+      "timeoutSec": 10
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/rows",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/sync-state",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/updates",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/settings",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/friends",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/tasks",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/directories",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/assets/{file}",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/v1/catalog",
+      "auth": "none",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/v1/manifest",
+      "auth": "none",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/refresh",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/updates",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/settings/{service}",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/friends/{action}",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/tasks/cancel",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/peer-sync",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/share/{action}",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/infer",
+      "auth": "admin",
+      "timeoutSec": 10
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/check-sources",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/preview",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/receive",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/v1/pair/request",
+      "auth": "none",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/v1/pair/accept",
+      "auth": "none",
+      "timeoutSec": 120
+    }
+  ]
+}

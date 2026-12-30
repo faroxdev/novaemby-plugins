@@ -1,0 +1,99 @@
+name: Test and publish NovaMesh
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+  GOFLAGS: -buildvcs=false
+  NOVA_REPO_NAME: NovaMesh
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 检查清单、依赖和代码
+        run: |
+          go mod verify
+          go run github.com/Mzxya/novaemby-plugins/tools/mkrepo check -plugin plugins/novamesh
+          go vet ./...
+          node --check plugins/novamesh/web/assets/app.js
+          go test -race -shuffle=on -count=1 ./...
+
+  publish:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: novamesh-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 发布新版本并更新 NovaEmby 插件仓库
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if [[ $(git rev-parse FETCH_HEAD) != "$GITHUB_SHA" ]]; then
+            echo 'main 已更新，留给最新提交发布'
+            exit 0
+          fi
+          tool="$RUNNER_TEMP/mkrepo"
+          go build -o "$tool" github.com/Mzxya/novaemby-plugins/tools/mkrepo
+          dir=plugins/novamesh
+          read -r id version < <("$tool" info -plugin "$dir")
+          if "$tool" has -index index.json -id "$id" -version "$version"; then
+            echo "$id $version 已发布"
+            exit 0
+          else
+            [[ $? == 1 ]]
+          fi
+
+          notes="$dir/CHANGELOG/$version.md"
+          test -s "$notes"
+          tag="$id-v$version"
+          asset="$id-$version.zip"
+          zip="dist/$asset"
+          "$tool" build -plugin "$dir" -out dist
+          unzip -t "$zip"
+          smoke="$RUNNER_TEMP/smoke"
+          unzip -q "$zip" -d "$smoke"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
+            -addext 'subjectAltName=IP:127.0.0.1' -out "$smoke/test.crt" -keyout "$smoke/test.key" 2>/dev/null
+          node .github/test-bundle.mjs "$smoke/bin/$id-linux-amd64" "$smoke/test.crt" "$smoke/test.key"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            flags=()
+            if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$tag" "$zip" --target "$GITHUB_SHA" --title "NovaMesh $version" --notes-file "$notes" "${flags[@]}"
+          fi
+          # Retry safely after an interrupted publish. Never replace a published ZIP.
+          gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP/published"
+          cmp "$zip" "$RUNNER_TEMP/published/$asset"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$asset"
+          "$tool" add -index index.json -zip "$zip" -url "$url" -changelog "$(cat "$notes")"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.json
+          git commit -m "发布 NovaMesh $version [skip ci]"
+          git push origin HEAD:main

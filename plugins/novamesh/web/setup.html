@@ -1,0 +1,32 @@
+{{template "head" "首次设置"}}
+<body>
+<main class="setup">
+  <div class="setup-card">
+    {{template "brand"}}
+    <h1>设置你的主机</h1>
+    <p>这些信息用于生成邀请链接，所有好友共用。以后可在「主机与同步」修改。</p>
+    <form id="setup" class="panel" method="post" hx-post="{{base}}/settings/setup" hx-target="#setup-result" hx-disabled-elt="find button.primary">
+      {{template "hostFields" .}}
+      <div id="setup-result" role="status"></div>
+      <button class="primary"><span class="idle">保存并选择媒体库</span><span class="htmx-indicator">正在保存…</span>{{template "icon" "arrow-right"}}</button>
+    </form>
+    {{template "guideHelp"}}
+  </div>
+</main>
+</body></html>
+{{define "setupSaved"}}<div class="notice saved">主机设置已保存。<a href="{{base}}/settings#nova">选择媒体库</a></div>{{end}}
+{{define "hostFields"}}
+<label>主机名<input name="alias" value="{{.Alias}}" required pattern="[A-Za-z0-9_\-]{1,40}" maxlength="40" placeholder="例如 home-nova" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="alias-hint"></label>
+<small id="alias-hint">好友会看到这个名称。限 1–40 个英文字母、数字、短横线或下划线。</small>
+<label>本机外网地址<input id="local-address" name="public" type="url" required value="{{.PublicURL}}" placeholder="https://nova.example.org:8443" spellcheck="false" autocomplete="off" autocapitalize="none" aria-describedby="address-hint"></label>
+<small id="address-hint">填写好友能访问的 NovaEmby 地址。以 https:// 开头，可带端口，去掉 /web 等路径。</small>
+{{end}}
+
+{{define "guideHelp"}}
+<details class="guide-help">
+<summary>用 NovaEmby MCP 检查配置</summary>
+<p>已连接 MCP 时，把这句话发给助手。无需提供密钥或邀请链接。</p>
+<blockquote>请用 NovaEmby MCP 检查 NovaMesh 配置，运行手动任务 Plugin_novamesh_SetupGuide，读回结果并告诉我下一步。只读模式请查看插件最近的配置检查日志。</blockquote>
+<button class="compact" type="button" data-copy-guide>复制提问</button>
+</details>
+{{end}}

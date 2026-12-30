@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 336 192" fill="none">
+ <defs>
+  <path id="slot" d="M-7-27C-18-29-22-41-16-49C-11-56 11-56 16-49C22-41 18-29 7-27Q0-25-7-27Z"/>
+  <g id="reel">
+   <circle r="66" fill="#1b1b1d" stroke="currentColor" stroke-width="2"/>
+   <circle r="61" stroke="currentColor" opacity=".5"/>
+   <circle r="58" stroke="currentColor" stroke-width="2" stroke-dasharray=".8 4.26"/>
+   <g fill="currentColor">
+    <use href="#slot"/><use href="#slot" transform="rotate(60)"/><use href="#slot" transform="rotate(120)"/><use href="#slot" transform="rotate(180)"/><use href="#slot" transform="rotate(240)"/><use href="#slot" transform="rotate(300)"/>
+   </g>
+   <circle r="21" stroke="currentColor"/><circle r="16" stroke="currentColor" opacity=".5"/>
+   <path d="M-6 6V-6H6V6Z" stroke="currentColor" stroke-width="3"/>
+  </g>
+ </defs>
+ <path d="M20 96a68 68 0 0 1 136 0 20 20 0 0 0 40 0 68 68 0 1 1 68 68H10" stroke="#89888a" stroke-width="8" transform="translate(-8 0)"/>
+ <path d="M20 96a68 68 0 0 1 136 0 20 20 0 0 0 40 0 68 68 0 1 1 68 68H10" stroke="#1b1b1d" stroke-width="4" stroke-dasharray="4 4" transform="translate(-8 0)"/>
+ <use href="#reel" color="#ffbc58" transform="translate(80 96) rotate(-18)"/>
+ <use href="#reel" color="#8b8b90" transform="translate(256 96) rotate(12)"/>
+</svg>

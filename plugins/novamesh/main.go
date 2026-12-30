@@ -1,0 +1,653 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log"
+	"maps"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web/*
+var web embed.FS
+
+func brandName() string { return "NovaMesh" }
+
+var views = template.Must(template.New("app").Funcs(template.FuncMap{"base": func() string { return meshPath }, "brandName": brandName, "resolution": quality, "qualities": func() []string { return []string{"4K", "1080p", "720p", "未知"} }, "dirRow": func(k, v string) map[string]string { return map[string]string{"Name": k, "Dir": v} }, "count": func(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}, "kind": func(id string) string {
+	if strings.HasPrefix(id, "movie/") {
+		return "电影"
+	}
+	return "剧集"
+}, "size": func(n int64) string { return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30)) }}).ParseFS(web, "web/*.html"))
+
+const meshPath = "/novamesh"
+
+type node struct {
+	hostCatalog     nativeCatalog
+	life            context.Context
+	stop            context.CancelFunc
+	gate            sync.Mutex
+	workers         sync.WaitGroup
+	afterRefresh    func()
+	catalog         catalogStore
+	matches         map[string]pairResult
+	progress        scanProgress
+	peerFetch       sync.Mutex
+	mappingProbe    sync.Mutex
+	changes         changes
+	tasks           taskStore
+	cfg             Config
+	pairing         pairingState
+	source          DirectoryReader
+	receiver        Drive
+	receiverVersion string
+	novaVersion     uint64
+	refreshCancel   context.CancelFunc
+	mu              sync.RWMutex
+	own             Library
+	peers           map[string]Library
+	status          map[string]string
+	copying         sync.Mutex
+}
+
+// Refuse new background work as soon as shutdown begins. Close the databases
+// only after the scan, peer requests and any ongoing transfer have stopped.
+func (n *node) launch(f func()) {
+	n.gate.Lock()
+	defer n.gate.Unlock()
+	if n.lifetime().Err() == nil {
+		n.workers.Go(f)
+	}
+}
+func (n *node) lifetime() context.Context {
+	if n.life == nil {
+		return context.Background()
+	}
+	return n.life
+}
+
+func (n *node) startRefresh() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.startRefreshLocked()
+}
+
+func (n *node) startRefreshLocked() {
+	if run := n.prepareRefreshLocked(n.lifetime(), nil); run != nil {
+		n.launch(func() { run() })
+	}
+}
+
+// Claim the same scan slot for page actions, events and host tasks. A task
+// waits for the scan result and propagates host cancellation to every RPC.
+func (n *node) prepareRefresh(parent context.Context, progress func(float64)) func() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.prepareRefreshLocked(parent, progress)
+}
+
+func (n *node) prepareRefreshLocked(parent context.Context, progress func(float64)) func() error {
+	if n.refreshCancel != nil || n.lifetime().Err() != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	n.refreshCancel = cancel
+	n.progress = scanProgress{Stage: "连接片库"}
+	browse, version := n.catalogReader(), n.novaVersion
+	includeEpisodes := n.cfg.prefs.IndexEpisodes
+	return func() error {
+		defer func() {
+			cancel()
+			n.mu.Lock()
+			current := n.novaVersion == version
+			if current {
+				n.refreshCancel = nil
+				n.progress = scanProgress{}
+			}
+			n.mu.Unlock()
+			if current && n.afterRefresh != nil && n.lifetime().Err() == nil {
+				n.afterRefresh()
+			}
+		}()
+		var own Library
+		var e error
+		if browse == nil {
+			e = errors.New("请先在「设置 → 媒体库」选择参与比对的库")
+		} else {
+			own, e = scanNova(ctx, browse, includeEpisodes, func(kind string, done, total int) {
+				n.mu.Lock()
+				if n.novaVersion == version {
+					n.progress = scanProgress{stageLabel(kind), done, total}
+				}
+				n.mu.Unlock()
+				if progress != nil && done == 0 {
+					switch kind {
+					case "Movie":
+						progress(5)
+					case "Series":
+						progress(35)
+					case "Episode":
+						progress(60)
+					}
+				}
+			}, func(titles Library) {
+				n.mu.Lock()
+				defer n.mu.Unlock()
+				if ctx.Err() == nil && n.novaVersion == version && len(n.own.Titles) == 0 {
+					if err := n.indexSnapshot(localSource, titles); err != nil {
+						n.status[n.cfg.Name] = "片单索引写入失败"
+						return
+					}
+					n.own = titles
+					delete(n.status, n.cfg.Name)
+				}
+			})
+		}
+		n.mu.Lock()
+		if n.novaVersion != version {
+			n.mu.Unlock()
+			return context.Canceled
+		}
+		if ctx.Err() != nil {
+			if n.own.Updating {
+				n.status[n.cfg.Name] = "季集同步中断，请重新刷新片单"
+			}
+			n.mu.Unlock()
+			return ctx.Err()
+		}
+		if e == nil && own.episodeError != "" && len(n.own.Episodes) > 0 && !n.own.Updating {
+			e = errors.New("季集同步失败，保留上次完整索引 · " + own.episodeError)
+		}
+		if e == nil {
+			if err := n.persistOwn(own); err != nil {
+				log.Printf("catalog: %v", err)
+				e = errors.New("本机索引保存失败，保留上次片单")
+			}
+		}
+		if e != nil {
+			n.status[n.cfg.Name] = e.Error()
+		} else {
+			n.own = own
+			n.tasks.reconcileScan(own, includeEpisodes)
+			delete(n.status, n.cfg.Name)
+		}
+		n.progress = scanProgress{Stage: "同步好友"}
+		snapshot := maps.Clone(n.cfg.Peers)
+		n.mu.Unlock()
+		if progress != nil {
+			progress(90)
+		}
+		for name, p := range snapshot {
+			if p.URL == "" {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			n.fetchPeer(ctx, name, p)
+		}
+		n.updateChanges()
+		if e != nil {
+			return e
+		}
+		if own.episodeError != "" {
+			return errors.New(own.episodeError)
+		}
+		return ctx.Err()
+	}
+}
+func (n *node) fetchPeer(ctx context.Context, name string, p *Peer) {
+	n.peerFetch.Lock()
+	defer n.peerFetch.Unlock()
+	n.mu.RLock()
+	old := n.peers[name]
+	active := n.cfg.Peers[name] == p
+	n.mu.RUnlock()
+	if !active {
+		return
+	}
+	var b Library
+	if !stale(old) {
+		b.etag = old.etag
+	}
+	err := remote(ctx, p, "/v1/catalog", &b)
+	if errors.Is(err, errUnchanged) {
+		n.mu.Lock()
+		if n.cfg.Peers[name] == p {
+			// A 304 may confirm a more recent successful scan of exactly the
+			// same content. Preserve the source time, never use our poll time.
+			if b.Updated.After(old.Updated) && !stale(b) {
+				if db := n.catalog.db; db != nil {
+					if _, err := db.Exec("UPDATE snapshots SET updated=? WHERE source=? AND etag=?", b.Updated.UnixNano(), name, old.etag); err != nil {
+						n.status[name] = "好友索引时间更新失败"
+						n.mu.Unlock()
+						return
+					}
+				}
+				old.Updated = b.Updated
+				n.peers[name] = old
+			}
+			delete(n.status, name)
+		}
+		n.mu.Unlock()
+		return
+	}
+	if err == nil && (stale(b) || len(b.Titles) == 0 || len(b.Titles) > 200000) {
+		err = invalid
+	}
+	for id, eps := range b.Episodes {
+		if !strings.HasPrefix(id, "tv/") || b.Titles[id].ID != id || !validEpisodes(eps) {
+			err = invalid
+			break
+		}
+	}
+	for k, t := range b.Titles {
+		if t.ID != k || !validID.MatchString(k) || t.Name == "" || len(t.Name) > 1500 {
+			err = invalid
+			break
+		}
+	}
+	n.mu.Lock()
+	if n.cfg.Peers[name] != p {
+		n.mu.Unlock()
+		return
+	}
+	if err != nil {
+		if errors.Is(err, peerUnconfigured) || errors.Is(err, peerNotReady) {
+			n.status[name] = err.Error()
+		} else {
+			n.status[name] = "连接失败或清单为空"
+		}
+	} else if e := n.indexSnapshot(name, b); e != nil {
+		log.Printf("peer catalog: %v", e)
+		n.status[name] = "好友索引保存失败，保留上次片单"
+	} else {
+		n.peers[name] = b
+		delete(n.status, name)
+	}
+	n.mu.Unlock()
+}
+
+var peerUnconfigured = errors.New("已连接，请好友先选择要共享的媒体库")
+var peerNotReady = errors.New("已连接，请好友在「补库」页刷新片单后再同步")
+
+func remote(ctx context.Context, p *Peer, route string, out any) error {
+	r, err := http.NewRequestWithContext(ctx, "GET", p.URL+route, nil)
+	if err != nil {
+		return invalid
+	}
+	setPeerToken(r, p.token)
+	lib, isCatalog := out.(*Library)
+	if isCatalog && lib.etag != "" {
+		r.Header.Set("If-None-Match", lib.etag)
+	}
+	res, e := client.Do(r)
+	if e != nil {
+		return errors.New("无法连接好友的服务器")
+	}
+	defer res.Body.Close()
+	if isCatalog {
+		if res.StatusCode == 304 && lib.etag != "" {
+			lib.Updated, _ = time.Parse(time.RFC3339Nano, res.Header.Get("NovaMesh-Updated"))
+			return errUnchanged
+		}
+		lib.etag = res.Header.Get("ETag")
+	}
+	if route == "/v1/catalog" && res.StatusCode == http.StatusServiceUnavailable {
+		switch res.Header.Get("NovaMesh-Catalog") {
+		case "unconfigured":
+			return peerUnconfigured
+		case "unavailable":
+			return peerNotReady
+		}
+	}
+	if res.StatusCode != 200 {
+		return fmt.Errorf("好友服务器返回 HTTP %d", res.StatusCode)
+	}
+	return strict(res.Body, out)
+}
+
+type Source struct {
+	Name, Reason, Quality string
+	Missing               []int
+	Allowed, Shared       bool
+}
+type Row struct {
+	Title
+	Sources     []Source
+	LocalPoster bool
+	PosterPeer  string
+	Conflict    bool
+	Available   bool
+}
+type Shell struct {
+	Node, Active string
+}
+
+func (n *node) shell(active string) Shell { return Shell{n.cfg.alias(), active} }
+
+type Page struct {
+	State SyncView
+	Pairs []Comparison
+	Shell
+	Ready, Configured, HasCatalog, Syncing      bool
+	HasShareDirs, HasDestinations               bool
+	Updated, Query, Type, Peer, Filter, Quality string
+	Give                                        bool
+	Missing                                     int
+	CanBatch                                    bool
+
+	Movies, Series, Multi, Total, PageNo, Pages, Prev, Next int
+	Peers                                                   []string
+	Issues                                                  []string
+	Rows                                                    []*Row
+}
+
+func (v Page) HasEpisodes() bool {
+	return slices.ContainsFunc(v.Pairs, func(p Comparison) bool { return p.Episodes && p.Comparable > 0 })
+}
+func (v Page) WholeSeries() int { return v.Series - v.Missing }
+
+func conflict(a, b Title) bool {
+	return a.Year > 0 && b.Year > 0 && (a.Year-b.Year > 1 || b.Year-a.Year > 1)
+}
+
+// The catalog maps are replaced as snapshots. Keep the lock only while
+// collecting references, never during search, sorting or rendering.
+type boardPeer struct {
+	name, reason string
+	library      Library
+	shares       map[string]Share
+	gaps         map[string][]int
+}
+
+func (p boardPeer) source(id string, missing []int, give bool, pending map[string]string) Source {
+	src := Source{Name: p.name, Missing: missing, Quality: p.library.Quality[id], Reason: p.reason}
+	if give {
+		_, src.Shared = p.shares[id]
+	} else if src.Reason != "请刷新" {
+		switch {
+		case pending[id] != "":
+			src.Reason = "查看任务"
+		case !p.library.Offers[id]:
+			src.Reason = "未授权"
+		}
+	}
+	src.Allowed = src.Reason == ""
+	return src
+}
+
+func (n *node) page(r *http.Request) Page {
+	q := r.URL.Query()
+	n.mu.RLock()
+	v := Page{Shell: n.shell("补库"), Give: q.Get("view") == "give", Filter: q.Get("filter"), Quality: q.Get("quality"), Configured: n.cfg.catalogReady(), HasCatalog: len(n.own.Titles) > 0, Syncing: n.refreshCancel != nil, Query: q.Get("q"), Type: q.Get("type"), Peer: q.Get("peer"), Updated: "同步中"}
+	v.HasShareDirs = len(n.cfg.prefs.Roots) > 0
+	v.HasDestinations = len(n.cfg.Destinations) > 0
+	if !n.cfg.catalogReady() {
+		v.Updated = "尚未配置"
+	} else if !n.own.Updated.IsZero() {
+		v.Updated = n.own.Updated.Local().Format("01-02 15:04")
+	}
+	for k, p := range n.cfg.Peers {
+		if p.URL != "" {
+			v.Peers = append(v.Peers, k)
+		}
+	}
+	sort.Strings(v.Peers)
+	v.Ready = v.HasCatalog && len(n.peers) > 0
+	v.State = n.syncView()
+	if v.Peer != "" && !slices.Contains(v.Peers, v.Peer) {
+		v.Peer = ""
+	}
+	if !v.HasCatalog && !v.Syncing && v.Configured {
+		v.Updated = "等待同步"
+	}
+	for k, msg := range n.status {
+		if (!v.Configured && k == n.cfg.Name) || (!v.State.Manual && k != n.cfg.Name && (msg == peerNotReady.Error() || msg == peerUnconfigured.Error())) {
+			continue
+		}
+		label := k
+		if k == n.cfg.Name {
+			label = "本机"
+		}
+		v.Issues = append(v.Issues, label+" · "+msg)
+	}
+	own := n.own
+	if v.HasCatalog && !v.Syncing && stale(own) && n.status[n.cfg.Name] == "" {
+		v.Issues = append(v.Issues, "本机片单已过期，点击「刷新清单」后再比对。")
+	}
+	var peers []boardPeer
+	if (v.Give || len(v.Peers) == 1) && v.Peer == "" && len(v.Peers) > 0 {
+		v.Peer = v.Peers[0]
+		for _, name := range v.Peers {
+			if len(n.peers[name].Titles) > 0 {
+				v.Peer = name
+				break
+			}
+		}
+	}
+	if v.HasCatalog {
+		for _, name := range v.Peers {
+			if v.Peer != "" && name != v.Peer {
+				continue
+			}
+			peer, ok := n.peers[name]
+			if !ok || len(peer.Titles) == 0 {
+				continue
+			}
+			if !v.Syncing && stale(peer) && n.status[name] == "" {
+				v.Issues = append(v.Issues, name+" 的片单已过期。请好友刷新清单，再到「好友」页同步。")
+			}
+			match := n.comparison(name)
+			if match.Name != "" {
+				v.Pairs = append(v.Pairs, match.Comparison)
+			}
+			p := boardPeer{name: name, library: peer, gaps: match.Need}
+			if v.Give {
+				p.gaps = match.Give
+				p.shares = n.cfg.policy(name).Shares
+			}
+			switch {
+			case stale(peer) || stale(own) || n.status[n.cfg.Name] != "" || n.status[name] != "":
+				p.reason = "请刷新"
+			case v.Give && n.cfg.Peers[name].grant == "":
+				p.reason = "单向连接"
+			case v.Give && (n.source == nil || !v.HasShareDirs):
+				p.reason = "配置分享"
+			case !v.Give && (n.receiver == nil || !v.HasDestinations):
+				p.reason = "配置接收"
+			}
+			peers = append(peers, p)
+		}
+	}
+	n.mu.RUnlock()
+	sort.Strings(v.Issues)
+	v.PageNo, _ = strconv.Atoi(q.Get("page"))
+	v.fillRows(own, peers, n.tasks.pending())
+	return v
+}
+
+// Rank each work once. Expand the per-friend controls and poster links
+// only for the visible page, even when the catalogs barely overlap.
+func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]string) {
+	type candidate struct {
+		Title
+		count                                int
+		available, shared, missing, conflict bool
+	}
+	largest, total := 0, 0
+	for _, p := range peers {
+		largest = max(largest, len(p.gaps))
+		total += len(p.gaps)
+	}
+	capacity := min(total, 2*largest)
+	items := make([]candidate, 0, capacity)
+	var positions map[string]int
+	if len(peers) > 1 {
+		positions = make(map[string]int, capacity)
+	}
+	quality := func(p boardPeer, id string) bool {
+		if v.Quality == "" {
+			return true
+		}
+		for q := range strings.SplitSeq(p.library.Quality[id], " / ") {
+			if q == v.Quality {
+				return true
+			}
+		}
+		return false
+	}
+	for _, p := range peers {
+		have, more := own.Titles, p.library.Titles
+		if v.Give {
+			have, more = more, have
+		}
+		for id, missing := range p.gaps {
+			if !quality(p, id) {
+				continue
+			}
+			t := more[id]
+			src := p.source(id, missing, v.Give, pending)
+			i, exists := positions[id]
+			if !exists {
+				i = len(items)
+				items = append(items, candidate{Title: t, missing: len(missing) > 0, shared: src.Shared})
+				if positions != nil {
+					positions[id] = i
+				}
+			}
+			x := &items[i]
+			x.count++
+			x.conflict = x.conflict || conflict(x.Title, t) || conflict(have[id], t)
+			x.available = x.available || src.Allowed
+		}
+	}
+	query := strings.ToLower(strings.TrimSpace(v.Query))
+	filtered := items[:0]
+	for _, x := range items {
+		if strings.HasPrefix(x.ID, "movie/") {
+			v.Movies++
+		} else {
+			v.Series++
+		}
+		if x.count > 1 {
+			v.Multi++
+		}
+		if x.missing {
+			v.Missing++
+		}
+		ready := x.available && !x.conflict
+		switch {
+		case v.Filter == "whole" && x.missing, v.Filter == "episodes" && !x.missing,
+			v.Filter == "ready" && !ready, v.Filter == "blocked" && ready,
+			v.Filter == "shared" && !x.shared:
+			continue
+		case v.Type != "" && !strings.HasPrefix(x.ID, v.Type+"/"):
+			continue
+		case query != "" && !strings.Contains(strings.ToLower(x.Name+" "+strconv.Itoa(x.Year)+" "+x.ID), query):
+			continue
+		}
+		filtered = append(filtered, x)
+	}
+	slices.SortFunc(filtered, func(a, b candidate) int {
+		if a.count != b.count {
+			return cmp.Compare(b.count, a.count)
+		}
+		if a.Year != b.Year {
+			return cmp.Compare(b.Year, a.Year)
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	const pageSize = 30
+	v.Total = len(filtered)
+	v.Pages = max(1, (v.Total+pageSize-1)/pageSize)
+	v.PageNo = min(v.Pages, max(v.PageNo, 1))
+	v.Prev, v.Next = v.PageNo-1, v.PageNo+1
+	for _, x := range filtered[(v.PageNo-1)*pageSize : min(v.PageNo*pageSize, v.Total)] {
+		r := &Row{Title: x.Title, Available: x.available, Conflict: x.conflict, LocalPoster: len(own.paths[x.ID]) > 0, Sources: make([]Source, 0, x.count)}
+		for _, p := range peers {
+			missing, ok := p.gaps[x.ID]
+			if !ok || !quality(p, x.ID) {
+				continue
+			}
+			if !v.Give && r.PosterPeer == "" && p.library.Posters {
+				r.PosterPeer = p.name
+			}
+			r.Sources = append(r.Sources, p.source(x.ID, missing, v.Give, pending))
+		}
+		v.CanBatch = v.CanBatch || (!v.Give && r.Available && !r.Conflict)
+		v.Rows = append(v.Rows, r)
+	}
+}
+
+func (n *node) routes() http.Handler {
+	mux := http.NewServeMux()
+	assets, _ := fs.Sub(web, "web/assets")
+	mux.Handle("GET /assets/{file}", http.StripPrefix("/assets/", http.FileServerFS(assets)))
+	mux.HandleFunc("GET /v1/catalog", n.public)
+	mux.HandleFunc("GET /v1/manifest", n.public)
+	admin := http.NewServeMux()
+	admin.HandleFunc("GET /poster", n.poster)
+	mux.HandleFunc("GET /v1/poster", n.public)
+	admin.HandleFunc("GET /settings", n.settings)
+	admin.HandleFunc("POST /settings/{service}", n.settings)
+
+	admin.HandleFunc("GET /sync-state", n.syncStatus)
+	admin.HandleFunc("GET /updates", n.updates)
+	admin.HandleFunc("POST /updates", n.updates)
+	admin.HandleFunc("GET /tasks", n.jobPage)
+	admin.HandleFunc("POST /tasks/cancel", n.jobPage)
+	admin.HandleFunc("POST /peer-sync", n.peerSync)
+	admin.HandleFunc("POST /share/{action}", n.share)
+	admin.HandleFunc("POST /infer", n.infer)
+	admin.HandleFunc("POST /check-sources", n.checkSources)
+
+	admin.HandleFunc("GET /directories", n.directories)
+	admin.HandleFunc("GET /friends", n.friends)
+	admin.HandleFunc("POST /friends/{action}", n.friendAction)
+	mux.HandleFunc("POST /v1/pair/request", n.requestPair)
+	mux.HandleFunc("POST /v1/pair/accept", n.acceptPair)
+	admin.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { views.ExecuteTemplate(w, "index.html", n.page(r)) })
+	admin.HandleFunc("GET /rows", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		for k, v := range q {
+			if len(v) == 1 && v[0] == "" {
+				q.Del(k)
+			}
+		}
+		w.Header().Set("HX-Replace-Url", meshPath+"/?"+q.Encode())
+		views.ExecuteTemplate(w, "dashboard", n.page(r))
+	})
+	admin.HandleFunc("POST /refresh", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		r.URL.RawQuery = r.PostForm.Encode()
+		n.startRefresh()
+		views.ExecuteTemplate(w, "dashboard", n.page(r))
+	})
+	admin.HandleFunc("POST /preview", n.transfer)
+	admin.HandleFunc("POST /receive", n.transfer)
+	mux.Handle("/", n.requireSetup(admin))
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
+		mux.ServeHTTP(w, r)
+	}))
+}

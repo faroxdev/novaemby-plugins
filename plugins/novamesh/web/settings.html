@@ -1,0 +1,94 @@
+{{template "start" .Shell}}
+<div class="heading settings-heading"><h1>设置</h1></div>
+<div class="settings-tabs" id="settings-tabs" role="navigation" aria-label="设置分类">
+  <a href="#nova" aria-current="page">媒体库</a>
+  <a href="#identity">主机与同步</a>
+  <a href="#storage">文件目录</a>
+</div>
+<section class="panel block" id="nova" data-settings-panel="nova">
+{{template "libraryPicker" .}}
+<div id="scope-result" role="status"></div>
+</section>
+<div data-settings-panel="identity" hidden>{{template "identityForm" .}}{{template "guideHelp"}}</div>
+<div data-settings-panel="storage" hidden>{{template "storageForm" .}}</div>
+{{template "finish"}}
+{{define "libraryPicker"}}
+<div id="library-picker" {{if .Success}}hx-swap-oob="true"{{end}}>
+<div class="summary"><h2>{{template "icon" "database"}}本机媒体库</h2><span class="type">{{if .Profile.LibraryIDs}}已保存 {{len .Profile.LibraryIDs}} 个库{{else}}尚未共享{{end}}</span></div>
+<p>所有已配对的好友都能看到所选库的片名、年份和 TMDB ID。海报、季集编号和文件清单需分别授权。</p>
+<form id="library-scope" method="post" hx-post="{{base}}/settings/libraries" hx-target="#scope-result" hx-disabled-elt="find button" hx-confirm="确认共享所选媒体库的片单？范围变化后，需重新授权海报、文件清单和季集编号。">
+<input type="hidden" name="selection" value="{{.Selection}}">
+<div id="library-toolbar" hidden>
+<label class="clear"><input type="checkbox" id="library-all" aria-controls="library-options" autocomplete="off">全选</label>
+<small id="library-count" role="status"></small>
+</div>
+<div id="library-options" hidden>{{range .Profile.LibraryIDs}}<label class="clear"><input type="checkbox" name="library" value="{{.}}" checked autocomplete="off">媒体库 {{.}}</label>{{end}}</div>
+<small id="library-status" role="status">正在读取宿主媒体库…</small>
+<details id="library-manual" hidden><summary>手动添加媒体库 ID</summary><label>NovaEmby 媒体库 ID（多个以逗号分隔）<input name="extra" disabled autocomplete="off" placeholder="例如 12, 18"></label></details>
+<div class="savebar"><small>更改选库会撤销已有的海报、文件清单和分集授权，好友关系保留。</small><button class="primary" disabled>保存并同步</button></div>
+</form>
+{{if .Profile.LibraryIDs}}<form method="post" hx-post="{{base}}/settings/libraries" hx-target="#scope-result" hx-disabled-elt="find button" hx-confirm="停止共享片单、清除本机索引并撤销海报、文件和季集权限？不会删除媒体文件，已发出的片单无法收回。">
+<input type="hidden" name="selection" value="{{.Selection}}"><input type="hidden" name="stop" value="1"><button class="quiet compact">停止共享</button></form>{{end}}
+{{if .Profile.LibraryIDs}}<div hx-get="{{base}}/sync-state?scope=1" hx-trigger="load" role="status"></div>{{end}}
+</div>
+{{if .Success}}<div class="notice saved">{{if .Profile.LibraryIDs}}已保存 {{len .Profile.LibraryIDs}} 个媒体库，已请求同步片单。 <a href="{{base}}/friends">前往好友页</a>{{else}}已停止共享片单。{{end}}</div>{{end}}
+{{end}}
+{{define "dirRow"}}<div class="dirrow"><input name="label" placeholder="目录名称，如港剧" value="{{.Name}}" aria-label="接收目录名"><div class="picker"><input name="dir" value="{{.Dir}}" placeholder="/网盘/待整理/港剧" aria-label="接收目录"><button type="button" data-pick="write">浏览</button></div><button type="button" class="quiet square" data-delete aria-label="移除">{{template "icon" "x"}}</button></div>{{end}}
+{{define "rootRow"}}<div class="dirrow"><div class="picker"><input name="root" value="{{.}}" aria-label="CD2 分享目录" placeholder="/网盘/媒体库"><button type="button" data-pick="read">浏览</button></div><button type="button" class="quiet square" data-delete aria-label="移除">{{template "icon" "x"}}</button></div>{{end}}
+{{define "ruleRow"}}<div class="dirrow"><input name="from" value="{{.From}}" placeholder="NovaEmby 路径，如 /media/电影" aria-label="NovaEmby 中的目录"><div class="picker"><input name="to" value="{{.To}}" placeholder="CD2 路径，如 /网盘/电影" aria-label="CD2 中的对应目录"><button type="button" data-pick="read">浏览</button></div><button type="button" class="quiet square" data-delete aria-label="移除">{{template "icon" "x"}}</button></div>{{end}}
+{{define "defaults"}}
+<div class="fields"><label>电影默认接收目录<select name="movie"><option value="">{{.DirectoryPrompt}}</option>{{range $k,$v:=.Dirs}}<option {{if eq $.Movie $k}}selected{{end}}>{{$k}}</option>{{end}}</select></label>
+<label>剧集默认接收目录<select name="tv"><option value="">{{.DirectoryPrompt}}</option>{{range $k,$v:=.Dirs}}<option {{if eq $.TV $k}}selected{{end}}>{{$k}}</option>{{end}}</select></label></div>
+{{end}}
+{{define "profileNotice"}}{{if .Message}}<div role="status" class="notice {{if .Success}}saved{{end}}">{{.Message}}</div>{{end}}{{end}}
+{{define "storageForm"}}
+<form id="storage" class="panel block" method="post" hx-post="{{base}}/settings/profile" hx-target="this" hx-swap="outerHTML">
+{{if not (and .HasRead .HasWrite)}}<div class="notice">如需{{if .HasRead}}接收文件，请在 NovaEmby「插件设置」填写 CD2 读写密钥。{{else if .HasWrite}}分享文件，请在 NovaEmby「插件设置」填写 CD2 只读密钥。{{else}}传文件，请先在 NovaEmby「插件设置」保存 CD2 地址和密钥。只比片单可以跳过此页。{{end}}</div>{{end}}
+{{with .Profile}}
+<input type="hidden" name="section" value="storage">
+<div class="summary"><h2>接收目录</h2><small>可选 · 接收好友的文件</small></div>
+<p>给目录起个名字，再选择文件要存入的 CD2 文件夹。接收时可改选，好友专属目录优先于以下默认目录。</p>
+<div id="dirs">{{range $k,$v:=.Dirs}}{{template "dirRow" (dirRow $k $v)}}{{else}}{{template "dirRow" (dirRow "" "")}}{{end}}</div>
+<button type="button" class="quiet" data-add="dirs">＋ 添加接收目录</button>
+{{template "defaults" .}}
+<hr><div class="summary"><h2>分享目录</h2><small>可选 · 向好友提供文件</small></div><p>选择允许 NovaMesh 查找文件的 CD2 文件夹。好友无法浏览这些目录，只能获取你单独授权的作品清单。</p>
+<div id="roots">{{range .Roots}}{{template "rootRow" .}}{{else}}{{template "rootRow" ""}}{{end}}</div><button type="button" class="quiet" data-add="roots">＋ 添加分享目录</button>
+<hr><h2>NovaEmby 与 CD2 的目录对应关系</h2>
+<p>路径相同时留空。路径不同时，先保存分享目录，再点「查找对应目录」。优先用一个本机 STRM 样本推导路径，只核对一个 CD2 目录。</p>
+<div id="rules">{{range .Rules}}{{template "ruleRow" .}}{{else}}{{template "ruleRow"}}{{end}}</div>
+<button type="button" class="quiet" data-add="rules">＋ 添加一组路径</button>
+<button id="lookup-mapping" type="button" hx-post="{{base}}/infer" hx-target="#suggest" hx-swap="innerHTML" hx-request='{"timeout":8000}' hx-disabled-elt="this"><span>查找对应目录</span><span>正在查找对应目录…</span></button>
+<div id="suggest" role="status"></div>
+<div class="savebar"><small>多条规则都匹配时，优先使用最具体的目录。</small><button class="primary">保存目录设置</button></div>
+{{end}}<div id="storage-result">{{template "profileNotice" .}}</div>
+<template id="tpl-dirs">{{template "dirRow" (dirRow "" "")}}</template>
+<template id="tpl-roots">{{template "rootRow" ""}}</template>
+<template id="tpl-rules">{{template "ruleRow"}}</template>
+</form>
+{{end}}
+{{define "identityForm"}}
+<form class="panel block" id="identity" method="post" hx-post="{{base}}/settings/profile" hx-target="this" hx-swap="outerHTML">
+{{with .Profile}}
+<input type="hidden" name="section" value="identity">
+<h2>{{template "icon" "server"}}主机信息</h2>
+<div class="host-fields">{{template "hostFields" .}}</div>
+<small>改名仅对新好友生效。外网地址更改后需重新配对。</small>
+<hr>
+<div class="mode-row">
+<label>同步方式<select name="minutes"><option value="0" {{if not .Minutes}}selected{{end}}>手动</option><option value="60" {{if .Minutes}}selected{{end}}>自动</option></select>
+</label><small id="sync-mode-help">手动更新时，点击「补库 → 刷新清单」。</small>
+</div>
+<label class="clear"><input type="checkbox" name="indexEpisodes" {{if .IndexEpisodes}}checked{{end}}>按单集比对，找出缺少的剧集</label>
+<small>关闭时只比对电影和整部剧。切换并保存后会立即重新扫描所选库，大型媒体库可能需要较长时间。要让好友比对缺集，还需在「好友」页单独授权。</small>
+<div class="savebar"><button class="primary">保存设置</button></div>
+{{end}}
+<div id="identity-result">{{template "profileNotice" .}}</div>
+</form>
+{{end}}
+{{define "suggestions"}}
+<div class="dirrow">
+<div><code>{{.From}} → {{.To}}</code>
+<small>{{if .STRM}}已核对《{{.Example}}》的 STRM 和 CD2 视频文件名。{{else}}已根据《{{.Example}}》的目录名找到视频，请核对路径。{{end}}{{if .Saved}}这组路径已保存。{{else if eq .From .To}}路径相同，无需填写。{{end}}</small></div>
+{{if and (not .Saved) (ne .From .To)}}<button type="button" data-from="{{.From}}" data-to="{{.To}}">填入路径</button>{{end}}
+</div>
+{{end}}

@@ -1,0 +1,158 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"path"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Title struct {
+	ID, Name string
+	Year     int
+}
+type Book map[string]Title
+type Library struct {
+	Posters                      bool `json:",omitempty"`
+	Updating                     bool `json:",omitempty"`
+	etag                         string
+	titleVersion, episodeVersion string
+	Updated                      time.Time
+	Titles                       Book
+	Offers                       map[string]bool
+	Episodes                     map[string][]int  `json:",omitempty"`
+	Quality                      map[string]string `json:",omitempty"`
+	// The server's local filesystem layout never belongs to the peer protocol.
+	paths             map[string][]string
+	skipped, abnormal int
+	episodeError      string
+}
+
+// Keep peer-visible content versions independent of scan times, paths and
+// local diagnostics. Compute once per scan, never on each polling request.
+func (l *Library) versionCatalog() {
+	if l.titleVersion == "" {
+		l.titleVersion = fingerprint(l.Titles)
+	}
+	if len(l.Episodes) > 0 {
+		l.episodeVersion = fingerprint(l.Episodes)
+	}
+}
+
+var client = &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var invalid = errors.New("目录响应无效")
+
+func strict(r io.Reader, v any) error {
+	b, e := io.ReadAll(io.LimitReader(r, 32<<20+1))
+	if e != nil || len(b) > 32<<20 || json.Unmarshal(b, v) != nil {
+		return invalid
+	}
+	return nil
+}
+
+type catalogItem struct {
+	ID, Name, Path, TMDB, SeriesID    string
+	Year, Season, Episode, EpisodeEnd int
+}
+
+type scanReport func(kind string, done, total int)
+type catalogBrowse func(context.Context, string, scanReport, func(catalogItem)) error
+
+func rawID(raw json.RawMessage) string { return strings.Trim(string(raw), `"`) }
+func (l *Library) addDir(id, dir string) {
+	dir = strings.ReplaceAll(dir, "\\", "/")
+	if !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir || dir == "/" || len(dir) > 2048 || strings.ContainsAny(dir, "\r\n\x00") || len(l.paths[id]) >= 100 || slices.Contains(l.paths[id], dir) {
+		return
+	}
+	l.paths[id] = append(l.paths[id], dir)
+}
+func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, report scanReport, publishTitles func(Library)) (Library, error) {
+	l := Library{Titles: Book{}, paths: map[string][]string{}}
+	series := map[string]string{}
+	for _, kind := range []string{"Movie", "Series"} {
+		err := browse(ctx, kind, report, func(x catalogItem) {
+			id := "movie/" + x.TMDB
+			if kind == "Series" {
+				id = "tv/" + x.TMDB
+			}
+			if !validID.MatchString(id) || x.Name == "" || len(x.Name) > 1500 {
+				l.skipped++
+				return
+			}
+			l.Titles[id] = Title{id, x.Name, x.Year}
+			if kind == "Series" {
+				if k := x.ID; k != "" && k != "null" {
+					series[k] = id
+				}
+				l.addDir(id, x.Path)
+			} else {
+				l.addDir(id, path.Dir(strings.ReplaceAll(x.Path, "\\", "/")))
+			}
+		})
+		if err != nil {
+			return Library{}, err
+		}
+	}
+	if len(l.Titles) == 0 {
+		return Library{}, errors.New("未读到有效电影或剧集，请检查媒体库范围和 TMDB 编号")
+	}
+	if len(l.Titles) > 200000 {
+		return Library{}, errors.New("片单超过 20 万部，请缩小媒体库范围")
+	}
+	l.versionCatalog()
+	if includeEpisodes && len(series) > 0 {
+		// A complete title list is sufficient to compare whole movies and series.
+		// Keep the per-episode path updates private until that scan also completes.
+		if publishTitles != nil {
+			early := l
+			early.Updated = time.Now()
+			early.Updating = true
+			early.paths = maps.Clone(l.paths)
+			publishTitles(early)
+		}
+		episodes := map[string][]int{}
+		e := browse(ctx, "Episode", report, func(x catalogItem) {
+			id := series[x.SeriesID]
+			if id == "" {
+				return
+			}
+			s, a, z := x.Season, x.Episode, x.EpisodeEnd
+			if z == 0 {
+				z = a
+			}
+			if s == 0 || ambiguousEpisode(path.Base(strings.ReplaceAll(x.Path, "\\", "/"))) {
+				return
+			}
+			if s < 1 || s > 9999 || a < 1 || z < a || z > 999 {
+				l.abnormal++
+				return
+			}
+			if z != a {
+				return
+			}
+			episodes[id] = append(episodes[id], s*1000+a)
+			l.addDir(id, path.Dir(strings.ReplaceAll(x.Path, "\\", "/")))
+		})
+		if ctx.Err() != nil && publishTitles == nil {
+			return Library{}, ctx.Err()
+		}
+		if e == nil {
+			for k, v := range episodes {
+				slices.Sort(v)
+				episodes[k] = slices.Compact(v)
+			}
+			l.Episodes = episodes
+			l.versionCatalog()
+		} else {
+			l.episodeError = e.Error()
+		}
+	}
+	l.Updated = time.Now()
+	return l, nil
+}

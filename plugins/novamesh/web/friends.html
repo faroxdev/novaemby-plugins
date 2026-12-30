@@ -1,0 +1,72 @@
+{{template "start" .Shell}}
+<div class="heading"><div><h1>好友配对</h1><p>双方只能看到彼此选中的媒体库片单。分享文件清单需逐部授权。</p></div></div>
+<div id="friends">{{template "friends" .}}</div>
+{{template "finish"}}
+
+{{define "friends"}}
+<section hx-target="#friends" hx-sync="#friends:drop">
+{{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
+<div class="panel pairing">
+<div class="summary"><h2>{{template "icon" "link-2"}}添加好友</h2></div>
+{{if .PublicURL}}
+{{with .Pending}}
+<div {{if or (eq .Stage "invite") (eq .Stage "waiting") (eq .Stage "sending")}}hx-get="{{base}}/friends?state={{.ID}}-{{.Stage}}" hx-trigger="every 5s"{{end}}>
+  {{if eq .Stage "invite"}}
+  <p>将整条链接私发给一位好友。对方在自己的 NovaMesh「好友」页粘贴链接即可申请配对。</p>
+  <div class="pair-actions"><input id="invite-link" aria-label="我的邀请链接" readonly spellcheck="false" value="{{$.Code}}"><button class="primary" type="button" id="copy-invite">{{template "icon" "copy"}}复制邀请链接</button></div>
+  {{else}}
+  <div class="peer-name">好友 <strong>{{.Name}}</strong> · 对方地址 <code>{{.URL}}</code></div>
+  {{if .Challenge}}<p>校验码 <b>{{.Check}}</b></p>{{end}}
+  {{if eq .Stage "preview"}}<p>确认这是好友的服务器后再发送申请。好友会看到你的名称和本机地址。</p>
+  {{else if eq .Stage "review"}}<p>收到好友申请，请与好友核对校验码，一致后再批准。</p>
+  {{else if eq .Stage "sending"}}<p>正在连接好友的服务器。</p>
+  {{else}}<p>请与好友核对校验码，等待批准。</p>{{end}}{{end}}
+  <small>请在 {{.Until.Format "15:04:05 MST"}} 前完成配对</small>
+  {{if ne .Stage "sending"}}
+  <form class="pair-actions" method="post"><input type="hidden" name="id" value="{{.ID}}">
+    {{if eq .Stage "preview"}}<button class="primary" hx-post="{{base}}/friends/join">发送配对申请</button>{{end}}
+    {{if eq .Stage "review"}}<button class="primary" hx-post="{{base}}/friends/approve">批准配对</button>{{end}}
+    <button hx-post="{{base}}/friends/cancel">{{if eq .Stage "review"}}拒绝{{else}}取消{{end}}</button>
+  </form>
+  {{end}}
+</div>
+{{else}}
+<p>链接包含地址和邀请码，每位好友用一条，15 分钟内有效。配对成功后双方都会记住对方，重启后也无需重新配对。</p>
+<form class="pair-actions" method="post" hx-post="{{base}}/friends/preview">
+  <input name="code" required autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="粘贴好友发来的完整邀请链接" aria-label="好友邀请链接">
+  <button type="submit">查看邀请</button>
+</form>
+<div class="pair-actions"><button type="button" class="primary" hx-post="{{base}}/friends/create">{{template "icon" "plus"}}生成邀请链接</button><small>生成后复制给一位好友</small></div>
+{{end}}
+<small>本机 · {{.Node}} · {{.PublicURL}}</small>
+{{else}}
+<p>请在<a href="{{base}}/settings#identity">主机与同步</a>填写好友能访问的本机 HTTPS 地址，所有好友共用。</p>
+<div class="boundary">{{template "icon" "shield-check"}}仅向好友开放配对和片单接口，请保留管理页的访问限制。</div>
+{{end}}
+</div>
+<h2 class="subheading">我的好友 <small>{{len .Peers}}</small></h2>
+<div id="action"></div><div class="panel peer-list">
+{{range $name,$p:=.Peers}}
+{{$info:=index $.Info $name}}<div class="peer-info">
+<form method="post" hx-post="{{base}}/friends/remove" hx-confirm="确定从本机移除该好友并撤销访问权限？对方的好友列表需由对方清理。">
+  <span class="avatar">{{template "icon" "server"}}</span>
+  <div><strong>{{$name}}</strong><small>{{if $p.URL}}{{$p.URL}}{{else}}仅允许对方访问{{end}}</small></div>
+  <input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="url" value="{{$p.URL}}"><button>解除配对</button>
+</form>
+<div class="peer-controls">
+<div class="row-actions"><small>{{$info.Status}}</small>
+{{if $p.URL}}<a href="{{base}}/?peer={{$name}}">{{if $info.Compared}}本机缺少 {{count $info.Mine}} 部{{else}}本机待补{{end}}</a><a href="{{base}}/?view=give&amp;peer={{$name}}">{{if $info.Compared}}好友缺少 {{count $info.Theirs}} 部{{else}}好友待补{{end}}</a>
+<button class="compact" hx-post="{{base}}/peer-sync?peer={{$name}}" hx-target="#friends" hx-disabled-elt="this"><span class="idle">同步好友</span><span class="htmx-indicator">正在同步…</span></button>{{end}}</div>
+<details><summary>共享权限与接收目录 · 已授权文件 {{len $info.Shares}} 部</summary>
+<form class="policy" method="post" hx-post="{{base}}/share/policy" hx-target="#action">
+<input type="hidden" name="peer" value="{{$name}}">
+{{if $info.CanShare}}<label class="clear"><input type="checkbox" name="episodes" {{if $info.Episodes}}checked{{end}}>让这位好友查看我的季号和集号，方便比对缺集（需先开启「按单集比对」）</label>{{end}}
+{{if $info.CanShare}}<label class="clear"><input type="checkbox" name="posters" {{if $info.Posters}}checked{{end}}>允许这位好友查看所选库的海报缩略图</label>{{end}}
+{{template "defaults" $info}}<button class="compact">保存偏好</button>
+</form>
+{{range $id,$s:=$info.Shares}}<div class="summary"><span>{{with index $info.Titles $id}}{{.Name}}{{end}} <code>{{$id}}</code></span>{{template "revoke" (dirRow $name $id)}}</div>{{end}}
+</details></div></div>
+{{else}}<div class="empty">{{template "icon" "users-round"}}还没有配对的好友</div>{{end}}
+</div>
+</section>
+{{end}}

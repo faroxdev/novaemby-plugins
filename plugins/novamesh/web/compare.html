@@ -1,0 +1,45 @@
+{{define "syncState"}}
+{{if .Poll}}<section class="sync-info" role="status">
+{{with .Scan}}{{if .Stage}}
+<div>本机 · {{.Stage}}{{if .Total}} <span>{{count .Done}} / {{count .Total}}</span><progress aria-label="{{.Stage}}" value="{{.Done}}" max="{{.Total}}"></progress>{{else if .Done}} · 已读取 {{count .Done}} 条{{end}}</div>
+{{end}}{{end}}
+{{range .Waiting}}<div>{{.}}</div>{{end}}
+{{if .Scan.Stage}}<small>片单同步完成后自动比对</small>{{end}}
+</section>{{end}}
+{{end}}
+
+{{define "pairStats"}}
+<section class="panel pair-stats">
+<div class="summary"><h2>与 {{.Name}} 的片库对比</h2><small>按类型与 TMDB ID 去重 · 单位为部</small></div>
+<table><thead><tr><th>类型</th><th>本机</th><th>好友</th><th>共有</th><th>本机缺少</th><th>好友缺少</th></tr></thead>
+<tbody>
+<tr><th>电影</th><td>{{count .Local.Movies}}</td><td>{{count .Other.Movies}}</td><td>{{count .Common.Movies}}</td>
+<td><a href="{{base}}/?peer={{.Name}}&amp;type=movie">{{count .Mine.Movies}}</a></td><td><a href="{{base}}/?peer={{.Name}}&amp;view=give&amp;type=movie">{{count .Theirs.Movies}}</a></td></tr>
+<tr><th>整剧</th><td>{{count .Local.TV}}</td><td>{{count .Other.TV}}</td><td>{{count .Common.TV}}</td>
+<td><a href="{{base}}/?peer={{.Name}}&amp;type=tv&amp;filter=whole">{{count .Mine.TV}}</a></td><td><a href="{{base}}/?peer={{.Name}}&amp;view=give&amp;type=tv&amp;filter=whole">{{count .Theirs.TV}}</a></td></tr>
+</tbody></table>
+<div class="compare-notes">{{if .Episodes}}<small>已对比 {{count .Comparable}} 部共有剧集的季集编号 · <a href="{{base}}/?peer={{.Name}}&amp;filter=episodes">本机缺少 {{count .GapEpisodes}} 集</a> · <a href="{{base}}/?peer={{.Name}}&amp;view=give&amp;filter=episodes">好友缺少 {{count .TheirEpisodes}} 集</a></small>{{else}}<small>尚未比对单集。双方需在<a href="{{base}}/settings#identity">主机与同步</a>开启「按单集比对」并完成同步。请对方在「好友」页允许你查看季号和集号。</small>{{end}}
+<button class="compact" hx-post="{{base}}/check-sources?peer={{.Name}}" hx-target="next .sample-report" hx-disabled-elt="this"><span class="idle">检查本机来源</span><span class="htmx-indicator">正在检查…</span></button><div class="sample-report" role="status"></div>
+</div>
+</section>
+{{end}}
+{{define "sourceReport"}}
+{{if .Samples}}
+<strong>抽查好友缺少的 {{len .Samples}} 部作品，{{.Ready}} 部清单可用 · {{.Hashes}} / {{.Files}} 个视频有 SHA1</strong>
+{{range .Samples}}<details><summary>{{.Kind}} · {{.Name}} · {{.Status}} {{if .Files}}（{{.Hashes}} / {{.Files}}）{{end}}</summary>
+{{if .Dir}}<code>{{.Dir}}</code>{{end}}
+{{if .Candidate.From}}<small>建议路径　{{.Candidate.From}} → {{.Candidate.To}}</small>{{end}}</details>{{end}}
+<small>只读抽查电影和剧集各最多 3 部，每部检查一个目录。结果只在本机显示，不会授权或转存。SHA1 齐全仍需接收方实际尝试秒传。<a href="{{base}}/settings#storage">设置分享目录和对应路径</a></small>
+{{else}}没有可抽查的独有作品。{{end}}
+{{end}}
+
+{{define "catalogStatus"}}
+<div class="boundary" {{if .Scan.Stage}}hx-get="{{base}}/sync-state?scope=1" hx-trigger="load delay:3s" hx-swap="outerHTML"{{end}}>
+{{if .Scan.Stage}}正在同步 · {{.Scan.Stage}}{{if .Scan.Done}} · 已读取 {{count .Scan.Done}} 条{{end}}{{end}}
+{{if .Titles}}<small>已索引 {{count .Titles}} 部作品 · {{.Updated.Local.Format "01-02 15:04"}}</small>{{end}}
+{{if .Issue}}<small class="error">{{.Issue}}</small>{{end}}
+{{if .Skipped}}<small>无有效编号或片名的条目 {{count .Skipped}} 条</small>{{end}}
+{{if .Abnormal}}<small>异常季集编号 {{count .Abnormal}} 条</small>{{end}}
+{{if .EpisodeError}}<small class="error">季集同步不完整 · {{.EpisodeError}}</small>{{end}}
+</div>
+{{end}}

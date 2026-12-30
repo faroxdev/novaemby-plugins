@@ -1,0 +1,397 @@
+const appBase = document.documentElement.dataset.base || "";
+if (appBase) {
+  let csrfName = "";
+  const rememberCookie = name => {
+    if (/^nova_csrf(?:_[a-f0-9]{8})?$/.test(name)) csrfName = name;
+  };
+  try { rememberCookie(localStorage.getItem("nova.csrf_cookie")); } catch {}
+  document.addEventListener("htmx:afterRequest", ({detail}) => {
+    rememberCookie(detail.xhr?.getResponseHeader("X-Nova-CSRF-Cookie"));
+  });
+  document.addEventListener("htmx:configRequest", ({detail}) => {
+    if (detail.verb.toLowerCase() === "get") return;
+    const cookies = new Map(document.cookie.split(/; */).map(pair => pair.split(/=(.*)/s)));
+    const candidates = [...cookies.keys()].filter(name => /^nova_csrf_[a-f0-9]{8}$/.test(name));
+    const value = cookies.get(csrfName) || (candidates.length === 1 ? cookies.get(candidates[0]) : cookies.get("nova_csrf"));
+    if (value) detail.headers["X-Nova-CSRF"] = decodeURIComponent(value);
+  });
+
+  // HTMX leaves the target unchanged on HTTP and network failures.
+  // Never inject a proxy error body or replace a form with unsaved fields.
+  const progress = new Map([
+    ["scope-result", "正在保存共享范围…"],
+    ["setup-result", "正在保存主机信息…"],
+    ["suggest", "正在核对一个样本，最多等待 5 秒。"]
+  ]);
+  document.addEventListener("htmx:beforeRequest", ({detail}) => {
+    if (detail.requestConfig.verb !== "post") return;
+    const message = progress.get(detail.target.id);
+    if (message) detail.target.textContent = message;
+    if (detail.elt.tagName === "FORM") detail.elt.querySelector(":scope > .request-error")?.remove();
+    else if (detail.elt.nextElementSibling?.classList.contains("request-error")) detail.elt.nextElementSibling.remove();
+  });
+  document.addEventListener("htmx:afterRequest", ({detail}) => {
+    if (detail.requestConfig.verb !== "post" && detail.target.id !== "board") return;
+    const code = detail.xhr.status;
+    if (code >= 200 && code < 300) return;
+    const error = document.createElement("div");
+    error.className = "notice request-error";
+    error.setAttribute("role", "alert");
+    error.textContent = !code && detail.target.id === "suggest" ? "查找超时或网络中断，请稍后再试。" :
+      !code ? "未收到响应，请检查网络并刷新页面核对结果。" :
+      code === 401 ? "管理员会话或验证信息已过期（401），请刷新 NovaEmby 后重试。" :
+      code === 403 ? "请求被拒绝（403），请确认已使用管理员账号登录。" :
+      `请求失败（HTTP ${code}），请检查插件运行状态。`;
+    if (detail.target.id === "board") {
+      byID("board").querySelector(".request-error")?.remove();
+      detail.target.prepend(error);
+    } else if (progress.has(detail.target.id)) detail.target.replaceChildren(error);
+    else if (detail.elt.tagName === "FORM") detail.elt.append(error);
+    else detail.elt.after(error);
+  });
+}
+
+document.addEventListener("click", async (event) => {
+  const guide = event.target.closest("[data-copy-guide]");
+  if (guide) {
+    const prompt = guide.previousElementSibling;
+    try {
+      await navigator.clipboard.writeText(prompt.textContent);
+      guide.textContent = "已复制";
+    } catch {
+      window.getSelection().selectAllChildren(prompt);
+      guide.textContent = "请复制选中的文字";
+    }
+    return;
+  }
+  const button = event.target.closest("#copy-invite");
+  if (!button) return;
+  const field = document.getElementById("invite-link");
+  try {
+    await navigator.clipboard.writeText(field.value);
+    button.textContent = "链接已复制";
+  } catch {
+    field.focus();
+    field.select();
+    button.textContent = "请复制选中的链接";
+  }
+});
+
+const menu = document.getElementById("toggle-nav");
+function setMenu(open) {
+  menu?.setAttribute("aria-expanded", String(open));
+  document.getElementById("rail")?.classList.toggle("open",open);
+}
+menu?.addEventListener("click", () => setMenu(menu.getAttribute("aria-expanded") !== "true"));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && menu?.getAttribute("aria-expanded") === "true") {
+    setMenu(false);
+    menu.focus();
+  }
+});
+document.addEventListener("click", event => {
+  if (!event.target.closest("#rail")) setMenu(false);
+  const dismiss = event.target.closest("[data-dismiss]");
+  if (dismiss) {
+    const notice = dismiss.closest(".notice");
+    if (notice) notice.remove();
+    else document.getElementById("action")?.replaceChildren();
+  }
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted) window.location.reload();
+});
+
+const folder = document.getElementById("folder");
+const byID = id => document.getElementById(id);
+let pickTarget, role, locationPath, options = [], request;
+function drawFolders(){
+ const filter=byID("folder-filter").value.toLowerCase();
+ const matches=options.filter(x=>x.toLowerCase().includes(filter));
+ const list=byID("folder-list");
+ list.replaceChildren();
+ for (const name of matches.slice(0,300)){
+  const btn=document.createElement("button");
+  btn.type="button";btn.textContent=name;
+  btn.onclick=()=>browse((locationPath==="/"?"":locationPath)+"/"+name);
+  list.append(btn);
+ }
+ if(!matches.length)list.textContent="没有匹配的子目录";
+ if(matches.length>300)list.append("只显示前 300 项，请继续筛选");
+}
+async function browse(dir){
+ request?.abort();
+ request=new AbortController();
+ locationPath=dir;
+ byID("location").textContent=dir;byID("up").disabled=dir==="/";
+ byID("choose").disabled=true;
+ byID("folder-filter").value="";
+ const list=byID("folder-list");options=[];list.textContent="正在读取目录…";
+ try{
+  const res=await fetch(appBase+"/directories?"+new URLSearchParams({dir,role}),{signal:request.signal});
+  if(res.redirected){window.location.assign(appBase+"/");return}
+  if(!res.ok){list.textContent=await res.text();return}
+  options=await res.json();drawFolders();byID("choose").disabled=dir==="/";
+ }catch(e){if(e.name!=="AbortError")list.textContent="目录读取失败"}
+}
+if(folder){
+ byID("folder-filter").oninput=drawFolders;
+ byID("up").onclick=()=>browse(locationPath.slice(0,locationPath.lastIndexOf("/"))||"/");
+ byID("choose").onclick=()=>{pickTarget.value=locationPath;folder.close();pickTarget.focus()};
+}
+function addRow(id){
+ const row=byID("tpl-"+id).content.firstElementChild.cloneNode(true);
+ byID(id).append(row);return row;
+}
+function updateDefaults(){
+ const names=[...document.querySelectorAll("#dirs [name=label]")].map(el=>el.value.trim()).filter(Boolean);
+ document.querySelectorAll("#storage select").forEach(el=>{
+  const value=el.value;
+  el.replaceChildren(new Option("接收时再选",""),...names.map(x=>new Option(x,x,false,x===value)));
+ });
+}
+document.addEventListener("change",e=>{if(e.target.matches("#dirs [name=label]"))updateDefaults()});
+document.addEventListener("click",e=>{
+ const b=e.target.closest("button");if(!b)return;
+ if(b.dataset.pick){
+  role=b.dataset.pick;pickTarget=b.closest(".picker").querySelector("input");
+  folder.showModal();browse(pickTarget.value.trim()||"/");
+ }
+ if(b.dataset.add)addRow(b.dataset.add).querySelector("input").focus();
+ if(b.hasAttribute("data-delete")){b.closest(".dirrow").remove();updateDefaults()}
+ if(b.dataset.from){
+  const rules=[...document.querySelectorAll("#rules .dirrow")];
+  const existing=rules.find(x=>x.querySelector("[name=from]").value.trim()===b.dataset.from);
+  if(existing){
+   const to=existing.querySelector("[name=to]");
+   if(to.value.trim()&&to.value.trim()!==b.dataset.to&&!window.confirm("这个 NovaEmby 路径已有对应目录，替换为本次建议吗？"))return;
+  }
+  const row=existing||rules.find(x=>!x.querySelector("[name=from]").value&&!x.querySelector("[name=to]").value)||addRow("rules");
+  row.querySelector("[name=from]").value=b.dataset.from;
+  row.querySelector("[name=to]").value=b.dataset.to;
+  b.disabled=true;b.textContent="已填入，请保存";
+ }
+});
+// Keep manual selections and in-progress searches intact during automatic sync.
+document.addEventListener("catalogChanged",()=>{
+ const state=document.getElementById("sync-state");
+ const reload=document.getElementById("sync-reload");
+ if(!state||!reload)return;
+ if(document.querySelector(".batch:checked,#action form,#work-detail[open]")||document.activeElement?.closest("#filters")){
+   const btn=document.createElement("button");
+   btn.type="button"; btn.className="compact";btn.textContent="片单已更新，重新比对";
+   btn.onclick=()=>htmx.trigger(reload,"refreshBoard");
+   state.replaceChildren(btn);
+   return;
+ }
+ setTimeout(()=>htmx.trigger(reload,"refreshBoard"),40);
+});
+
+// NovaEmby uses options.dynamic for built-in views and managedDynamic for
+// plugin-managed ones. Both can have an ordinary movies/tvshows type.
+function libraryChoices(list) {
+  const libraries = new Map(), virtual = new Set();
+  for (const row of list) {
+    const id = String(row?.id ?? row?.libraryId ?? row?.Id ?? row?.ID ?? "");
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || id === "0") continue;
+    if (row.options?.dynamic || row.options?.managedDynamic || row.dynamic || row.isDynamic ||
+        row.isVirtual || row.virtual || row.type === "dynamic" || row.type === "virtual") {
+      virtual.add(id);
+      libraries.delete(id);
+    } else if (!virtual.has(id)) {
+      libraries.set(id, row.name || row.Name || "媒体库");
+    }
+  }
+  return {libraries, virtual};
+}
+
+// Only the administrator's same-origin browser reads the library list. Send
+// selected IDs to the plugin, never the host response or the session cookie.
+async function loadLibraries() {
+  const options = byID("library-options");
+  if (!appBase || !options) return;
+  const status = byID("library-status");
+  const save = byID("library-scope").querySelector("button");
+  let list;
+  try {
+    const res = await fetch("/api/v1/admin/libraries", {
+      credentials: "same-origin", redirect: "error", cache: "no-store",
+      headers: {Accept: "application/json"}, signal: AbortSignal.timeout(10000)
+    });
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+    list = Array.isArray(data) ? data : data?.items ?? data?.libraries ?? data?.data?.items ?? data?.data;
+    if (!Array.isArray(list)) throw new Error();
+  } catch {
+    status.textContent = "未取得宿主库列表，无法识别虚拟库。请检查管理员会话，或手动填写实体库 ID。";
+    const manual = byID("library-manual");
+    manual.hidden = false;
+    options.hidden = false;
+    save.disabled = false;
+    manual.querySelector("input").disabled = false;
+    manual.open = true;
+    return;
+  }
+
+  const {libraries, virtual} = libraryChoices(list);
+  const saved = new Set([...options.querySelectorAll("input")].map(el => el.value));
+  // Rebuild even for an empty list so a previously saved virtual ID cannot
+  // survive as a checked fallback input.
+  options.replaceChildren();
+  const inputs = [];
+  for (const [id, name] of libraries) {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "library";
+    input.value = id;
+    input.checked = saved.has(id);
+    const label = document.createElement("label");
+    label.className = "clear";
+    label.append(input, name + " · " + id);
+    options.append(label);
+    inputs.push(input);
+  }
+  const ignored = virtual.size ? `已忽略 ${virtual.size} 个虚拟库。` : "";
+  if (!inputs.length) {
+    status.textContent = ignored + "当前没有可选的实体库。";
+    return;
+  }
+  status.textContent = ignored + ([...saved].some(id => !libraries.has(id))
+    ? "部分已保存的库为虚拟库或已不可用，重新保存后将移除这些库。"
+    : "新建的媒体库不会自动加入共享。");
+  const all = byID("library-all");
+  function updateSelection() {
+    const count = inputs.filter(input => input.checked).length;
+    all.checked = count === inputs.length;
+    all.indeterminate = count > 0 && !all.checked;
+    byID("library-count").textContent = `已选 ${count} / ${inputs.length} 个库`;
+    save.disabled = !count;
+  }
+  all.addEventListener("change", () => {
+    for (const input of inputs) input.checked = all.checked;
+    updateSelection();
+  });
+  options.addEventListener("change", updateSelection);
+  updateSelection();
+  byID("library-toolbar").hidden = false;
+  options.hidden = false;
+}
+function updateSyncHelp() {
+  const mode = document.querySelector("#identity [name=minutes]");
+  if (!mode) return;
+  byID("sync-mode-help").textContent = mode.value === "0"
+    ? "「补库 → 刷新清单」更新本机和所有好友。只更新一位好友时，点「好友 → 同步好友」。"
+    : "媒体库变化后自动更新。定时更新还需在 NovaEmby 的计划任务中启用「同步互补片库」。";
+}
+document.addEventListener("change", event => {
+  if (event.target.matches("#identity [name=minutes]")) updateSyncHelp();
+});
+// Suggest only the current HTTPS origin. The administrator must confirm
+// both fields before the server enables the rest of the plugin UI.
+const setup = byID("setup");
+if (setup && location.protocol === "https:" && !setup.elements.public.value) {
+  setup.elements.public.value = location.origin;
+}
+
+const settingsTabs = byID("settings-tabs");
+if (settingsTabs) {
+  const links = Array.from(settingsTabs.querySelectorAll("a"));
+  const panels = document.querySelectorAll("[data-settings-panel]");
+  function showPanel() {
+    const tab = links.find(link => link.hash === location.hash) || links[0];
+    for (const link of links) {
+      if (link === tab) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    for (const panel of panels) panel.hidden = panel.dataset.settingsPanel !== tab.hash.slice(1);
+  }
+  settingsTabs.addEventListener("click", event => {
+    const tab = event.target.closest("a");
+    if (!tab || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (tab.hash !== location.hash) history.pushState(null, "", tab.hash);
+    showPanel();
+    window.scrollTo(0, 0);
+  });
+  window.addEventListener("hashchange", showPanel);
+  showPanel();
+}
+document.addEventListener("htmx:load", ({detail}) => {
+  if (detail.elt.id === "library-picker") loadLibraries();
+  if (detail.elt.id === "identity") updateSyncHelp();
+});
+updateSyncHelp();
+loadLibraries();
+
+// Keep the title visible if the owner has no cover or withdraws access.
+function showCover(img) {
+  if (img.matches(".cover img") && img.naturalWidth) img.classList.add("loaded");
+}
+document.addEventListener("load", e => {
+  if (e.target instanceof HTMLImageElement) showCover(e.target);
+}, true);
+document.querySelectorAll(".cover img").forEach(showCover);
+
+document.addEventListener("click", event => {
+  const cover = event.target.closest(".cover");
+  if (!cover) return;
+  const record = cover.closest(".record");
+  byID("work-title").textContent = cover.dataset.title;
+  byID("work-info").textContent = cover.dataset.info;
+  const body = byID("work-body");
+  body.replaceChildren();
+  const image = cover.querySelector("img.loaded");
+  if (image) {
+    // Reuse the already decoded thumbnail on a no-store page.
+    body.append(image);
+    byID("work-detail").addEventListener("close", () => cover.append(image), {once:true});
+  }
+  const sources = document.createElement("div");
+  sources.className = "sources";
+  for (const row of record.querySelectorAll(".source-item")) {
+    const item = document.createElement("div");
+    item.className = "source-item";
+    const title = document.createElement("strong");
+    title.textContent = row.dataset.name;
+    const gap = row.querySelector(".gap").cloneNode(true);
+    const parts = gap.querySelector("details");
+    if (parts) parts.open = true;
+    item.append(title, gap);
+    sources.append(item);
+  }
+  body.append(sources);
+  byID("work-detail").showModal();
+});
+
+// Each title has exactly one source in a batch.
+function updateBatch() {
+  const button = byID("batch-preview");
+  if (!button) return;
+  const count = document.querySelectorAll(".batch:checked").length;
+  button.disabled = !count;
+  button.textContent = count ? `批量预览（${count} 部）` : "批量预览";
+}
+document.addEventListener("change", ({target}) => {
+  if (!target.matches(".batch")) return;
+  if (target.checked) {
+    for (const other of document.querySelectorAll(".batch:checked")) {
+      if (target !== other && other.dataset.work === target.dataset.work) other.checked = false;
+    }
+  }
+  updateBatch();
+});
+document.addEventListener("htmx:afterSettle", ({detail}) => {
+  if (detail.target.id === "board") updateBatch();
+});
+window.addEventListener("pageshow", updateBatch);
+
+
+// An episode filter and a movie-only filter are mutually exclusive.
+document.addEventListener("change", ({target}) => {
+  if (!target.matches("#filters select.filter")) return;
+  const {type, filter} = target.form.elements;
+  if (type.value === "movie" && filter.value === "episodes") {
+    if (target === type) filter.value = "";
+    else type.value = "tv";
+  }
+}, true);

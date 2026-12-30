@@ -1,0 +1,255 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+
+	pb "novamesh/internal/wire"
+)
+
+type Video struct {
+	Name string
+	Size int64
+	SHA1 string
+}
+
+var videoExt = regexp.MustCompile(`(?i)\.(mkv|mp4|ts|m4v|avi|mov|m2ts|tp|webm)$`)
+var hashRE = regexp.MustCompile(`^[A-F0-9]{40}$`)
+
+func validate(files []Video) error {
+	if len(files) == 0 || len(files) > 500 {
+		return errors.New("每批需有 1–500 个视频")
+	}
+	seen := map[string]bool{}
+	for _, f := range files {
+		lower := strings.ToLower(f.Name)
+		if len(f.Name) > 255 || !videoExt.MatchString(f.Name) || strings.ContainsAny(f.Name, "/\\:\x00\r\n") || strings.HasPrefix(f.Name, ".") || strings.TrimSpace(f.Name) != f.Name || !hashRE.MatchString(f.SHA1) || f.Size <= 0 || f.Size > 1<<48 || seen[lower] {
+			return errors.New("文件名重复、文件信息不完整或缺少 SHA1")
+		}
+		seen[lower] = true
+	}
+	return nil
+}
+
+type DirectoryReader interface {
+	List(context.Context, string) ([]*pb.Entry, error)
+}
+type Drive interface {
+	DirectoryReader
+	One(context.Context, string, Video) error
+}
+type cd struct {
+	Endpoint
+	device string
+}
+
+const service = "/clouddrive.CloudDriveFileSrv/"
+
+var cdHTTP = &http.Client{CheckRedirect: client.CheckRedirect}
+
+func rpc[A, B any](d cd, method string, msg *A) (*connect.Client[A, B], *connect.Request[A]) {
+	c := connect.NewClient[A, B](cdHTTP, d.URL+service+method, connect.WithGRPCWeb())
+	r := connect.NewRequest(msg)
+	r.Header().Set("Authorization", "Bearer "+d.token)
+	return c, r
+}
+func unary[A, B any](ctx context.Context, d cd, method string, msg *A) (*B, error) {
+	c, r := rpc[A, B](d, method, msg)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	resp, e := c.CallUnary(ctx, r)
+	if e != nil {
+		return nil, fmt.Errorf("CD2 %s 未确认", method)
+	}
+	return resp.Msg, nil
+}
+func listError(err error) error {
+	// Upstream errors can contain account identifiers and private directory paths.
+	switch connect.CodeOf(err) {
+	case connect.CodeUnauthenticated:
+		return errors.New("CD2 凭据无效或已过期，请核对 Key")
+	case connect.CodePermissionDenied:
+		return errors.New("CD2 拒绝列出此目录，请核对 Key 的可见范围")
+	case connect.CodeNotFound:
+		return errors.New("CD2 找不到目录，请核对挂载名和路径")
+	case connect.CodeDeadlineExceeded:
+		return errors.New("CD2 读取目录超时")
+	case connect.CodeUnimplemented:
+		return errors.New("CD2 接口不可用，请核对服务根地址与 gRPC-Web 代理")
+	default:
+		return errors.New("CD2 无法完整读取目录，请检查服务地址、网络和访问权限")
+	}
+}
+func (d cd) List(ctx context.Context, dir string) ([]*pb.Entry, error) {
+	if !browseDir(dir) {
+		return nil, errors.New("目录不合法")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	c, r := rpc[pb.ListDir, pb.Items](d, "GetSubFiles", &pb.ListDir{Path: dir, Refresh: true})
+	s, e := c.CallServerStream(ctx, r)
+	if e != nil {
+		return nil, listError(e)
+	}
+	defer s.Close()
+	var all []*pb.Entry
+	for s.Receive() {
+		all = append(all, s.Msg().Entries...)
+		if len(all) > 50000 {
+			return nil, errors.New("目录过大")
+		}
+	}
+	if s.Err() != nil {
+		return nil, listError(s.Err())
+	}
+	return all, nil
+}
+func manifest(ctx context.Context, d DirectoryReader, dirs []string) ([]Video, error) {
+	var files []Video
+	for _, dir := range dirs {
+		entries, e := d.List(ctx, dir)
+		if e != nil {
+			return nil, e
+		}
+		part, e := videosInDir(dir, entries)
+		if e != nil {
+			return nil, e
+		}
+		files = append(files, part...)
+	}
+	return files, validate(files)
+}
+func videosInDir(dir string, entries []*pb.Entry) ([]Video, error) {
+	var files []Video
+	for _, x := range entries {
+		if x.Directory || !videoExt.MatchString(x.Name) {
+			continue
+		}
+		if x.Forbidden || x.FileType != 1 || x.Full != "" && x.Full != path.Join(dir, x.Name) {
+			return nil, errors.New("文件不可访问")
+		}
+		files = append(files, Video{x.Name, x.Size, strings.ToUpper(x.Hashes[2])})
+	}
+	if len(files) == 0 {
+		return nil, errors.New("请授权具体电影或季目录")
+	}
+	return files, validate(files)
+}
+
+// The CD2 client intentionally has no RemoteReadData message or RPC.
+func (d cd) One(ctx context.Context, dest string, f Video) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	start, e := unary[pb.Start, pb.ID](ctx, d, "StartRemoteUpload", &pb.Start{Path: dest, Size: uint64(f.Size), Hashes: map[uint32]string{2: f.SHA1}})
+	if e != nil || start.Id == "" {
+		return errors.New("未确认 CD2 任务，停止并检查任务列表")
+	}
+	id := start.Id
+	defer func() {
+		if err != nil {
+			_, e := unary[pb.Cancel, pb.Empty](context.Background(), d, "RemoteUploadControl", &pb.Cancel{Id: id, Cancel: &pb.Empty{}})
+			if e != nil {
+				err = fmt.Errorf("%w；取消未确认，请检查 CD2", err)
+			}
+		}
+	}()
+	c, r := rpc[pb.ID, pb.Event](d, "RemoteUploadChannel", &pb.ID{Id: d.device})
+	s, e := c.CallServerStream(ctx, r)
+	if e != nil {
+		return errors.New("CD2 通道未建立")
+	}
+	defer s.Close()
+	for s.Receive() {
+		x := s.Msg()
+		if x.Id != id {
+			continue
+		}
+		switch v := x.Event.(type) {
+		case *pb.Event_Read:
+			return errors.New("CD2 请求原片字节，已拒绝并中断")
+		case *pb.Event_Hash:
+			if v.Hash.Kind != 2 || v.Hash.Block != nil {
+				return errors.New("需要额外校验，禁止读文件")
+			}
+			_, e = unary[pb.Hash, pb.Empty](ctx, d, "RemoteHashProgress", &pb.Hash{Id: id, Hashed: uint64(f.Size), Size: uint64(f.Size), Kind: 2, Value: &f.SHA1})
+			if e != nil {
+				return e
+			}
+		case *pb.Event_Status:
+			switch v.Status.State {
+			case 5:
+				return nil
+			case 0, 1, 7:
+				continue
+			default:
+				return fmt.Errorf("CD2 未秒传，状态 %d", v.Status.State)
+			}
+		default:
+			return errors.New("未识别的事件")
+		}
+	}
+	return errors.New("未收到完成确认")
+}
+
+func receive(ctx context.Context, d Drive, dest string, files []Video) (int, error) {
+	return receiveChecked(ctx, d, dest, files, func(int, string) error { return nil })
+}
+func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, progress func(int, string) error) (int, error) {
+	if !cleanDir(dest) {
+		return 0, errors.New("目录未配置")
+	}
+	if e := validate(files); e != nil {
+		return 0, e
+	}
+	a, e := d.List(ctx, dest)
+	if e != nil {
+		return 0, e
+	}
+	for _, x := range a {
+		for _, f := range files {
+			if strings.EqualFold(x.Name, f.Name) {
+				return 0, errors.New("目标有同名文件，这部作品未提交")
+			}
+		}
+	}
+	for i, f := range files {
+		if err := ctx.Err(); err != nil {
+			return i, err
+		}
+		if err := progress(i, "尝试秒传"); err != nil {
+			return i, err
+		}
+		if err := d.One(ctx, path.Join(dest, f.Name), f); err != nil {
+			return i, err
+		}
+		if err := progress(i, "核验中"); err != nil {
+			return i, err
+		}
+		after, err := d.List(ctx, dest)
+		if err != nil {
+			return i, err
+		}
+		ok := false
+		for _, x := range after {
+			if !x.Directory && x.Name == f.Name && x.Size == f.Size && strings.EqualFold(x.Hashes[2], f.SHA1) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return i, errors.New("目标文件大小或 SHA1 未核实，已停止后续任务")
+		}
+		if err := progress(i, "已核验"); err != nil {
+			return i, err
+		}
+	}
+	return len(files), nil
+}

@@ -1,0 +1,141 @@
+{{template "start" .Shell}}
+<div class="heading board-heading">
+  <div><h1>补库</h1><p>同一作品只显示一次。只有另一方已有的单集才算缺集。</p></div>
+  {{if .Configured}}<button class="refresh" hx-post="{{base}}/refresh" hx-include="#board form.filters, #keep-filters" hx-target="#board" hx-disabled-elt="this">
+    {{template "icon" "refresh-cw"}}<span class="idle">刷新清单</span><span class="htmx-indicator">同步中</span>
+  </button>{{end}}
+</div>
+<input id="keep-filters" type="hidden"><div id="action" aria-live="polite"></div>
+<div id="board">{{template "dashboard" .}}</div>
+{{template "finish"}}
+
+{{define "dashboard"}}
+{{if .Configured}}
+<div id="sync-state" {{if or .State.Poll (not .State.Manual)}}hx-get="{{base}}/sync-state?version={{.State.Version}}" hx-trigger="{{if .State.Poll}}every 4s{{else}}every 25s{{end}}" hx-sync="#board:drop"{{end}}>{{template "syncState" .State}}</div>
+<div id="sync-reload" hx-get="{{base}}/rows{{if not .Ready}}?peer={{.Peer}}&amp;view={{if .Give}}give{{end}}{{end}}" hx-trigger="refreshBoard" hx-target="#board" hx-sync="#board:replace" {{if .Ready}}hx-include="#filters, #page-number"{{end}}></div>
+<input type="hidden" id="page-number" name="page" value="{{.PageNo}}">
+{{end}}
+{{range .Issues}}<div class="notice" role="status">{{template "icon" "triangle-alert"}}{{.}}</div>{{end}}
+{{if .Ready}}
+<div class="compare-bar">
+  <div class="direction" aria-label="比对方向">
+    <a href="{{base}}/?peer={{.Peer}}&amp;type={{.Type}}&amp;q={{.Query}}{{if or (eq .Filter "episodes") (eq .Filter "whole")}}&amp;filter={{.Filter}}{{end}}" {{if not .Give}}aria-current="page"{{end}}>本机待补</a>
+    <a href="{{base}}/?view=give&amp;peer={{.Peer}}&amp;type={{.Type}}&amp;q={{.Query}}{{if or (eq .Filter "episodes") (eq .Filter "whole")}}&amp;filter={{.Filter}}{{end}}" {{if .Give}}aria-current="page"{{end}}>好友待补</a>
+  </div>
+  {{if .Pairs}}<details class="breakdown"><summary>对比统计</summary>
+  {{range .Pairs}}{{template "pairStats" .}}{{end}}</details>{{end}}
+</div>
+<form class="filters" id="filters" method="get" action="{{base}}/" hx-get="{{base}}/rows" hx-target="#board" hx-trigger="submit, change from:select.filter" hx-sync="#board:replace">
+  <div class="inset">{{template "icon" "search"}}<input type="search" name="q" value="{{.Query}}" placeholder="片名、年份或 TMDB ID" aria-label="关键词"></div>
+  {{if gt (len .Peers) 1}}<select class="filter" name="peer" aria-label="选择好友">{{if not .Give}}<option value="">全部好友</option>{{end}}{{range .Peers}}<option {{if eq $.Peer .}}selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input type="hidden" name="peer" value="{{.Peer}}">{{end}}
+  {{if .Give}}<input type="hidden" name="view" value="give">{{end}}
+  <select class="filter" name="type" aria-label="类型"><option value="">电影和剧集</option><option value="movie" {{if eq .Type "movie"}}selected{{end}}>电影</option><option value="tv" {{if eq .Type "tv"}}selected{{end}}>剧集</option></select>
+  <select class="filter" name="filter" aria-label="状态"><option value="">全部状态</option><option value="whole" {{if eq .Filter "whole"}}selected{{end}}>整部缺失</option><option value="episodes" {{if eq .Filter "episodes"}}selected{{end}}>只看缺集</option>
+  {{if .Give}}<option value="shared" {{if eq .Filter "shared"}}selected{{end}}>已授权</option>
+  {{else}}<option value="ready" {{if eq .Filter "ready"}}selected{{end}}>可预览</option><option value="blocked" {{if eq .Filter "blocked"}}selected{{end}}>暂不可用</option>{{end}}
+  </select>
+  {{if not .Give}}<select class="filter" name="quality" aria-label="分辨率"><option value="">全部画质</option>{{range qualities}}<option {{if eq $.Quality .}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+  <button>查询</button>
+</form>
+<div class="summary matches">
+  <div role="status">
+    {{if .Peer}}<strong>{{.Peer}}</strong>{{else}}全部好友{{end}}
+    {{if not .Pairs}} · 等待同步{{else if or .Query .Type .Filter .Quality}} · 找到 {{count .Total}} 部 <a href="{{base}}/?peer={{.Peer}}{{if .Give}}&amp;view=give{{end}}">清除筛选</a>
+    {{else}} · {{if .Give}}好友缺少{{else}}本机缺少{{end}} {{count .Movies}} 部电影 · {{count .WholeSeries}} 部整剧{{if .HasEpisodes}} · {{count .Missing}} 部剧缺集{{else}} · 未比对单集{{end}}{{end}}
+  </div>
+  <time>本机更新于 {{.Updated}}</time>{{if .CanBatch}}<button id="batch-preview" class="compact" disabled hx-post="{{base}}/preview" hx-include=".batch:checked, #filters [name=quality]" hx-target="#action" hx-swap="innerHTML show:top" hx-disabled-elt="this">批量预览</button>{{end}}
+</div>
+{{if .Rows}}<div class="catalog">
+  {{range .Rows}}
+  <article class="record">
+    <button type="button" class="cover" aria-label="查看《{{.Name}}》详情" data-title="{{.Name}}" data-info="{{kind .ID}}{{if .Year}} · {{.Year}}{{end}} · TMDB {{.ID}}">
+      <span class="no-art">{{if eq (kind .ID) "电影"}}{{template "icon" "film"}}{{else}}{{template "icon" "tv"}}{{end}}<strong>{{.Name}}</strong>{{if .Year}}<span>{{.Year}}</span>{{end}}</span>
+      {{if and (not .Conflict) (or .LocalPoster .PosterPeer)}}<img alt="" width="360" height="540" decoding="async" loading="lazy" src="{{base}}/poster?id={{.ID}}{{if .PosterPeer}}&amp;peer={{.PosterPeer}}{{end}}">{{end}}
+    </button>
+    <div class="caption"><strong title="{{.Name}}">{{.Name}}</strong>{{if .Year}}<span>{{.Year}}</span>{{end}}</div>
+    {{if .Conflict}}<small class="error">来源年份不一致，请先核对</small>{{end}}
+    <div class="sources">{{$r:=.}}{{range .Sources}}
+      <div class="source-item" data-name="{{.Name}}">
+        <div class="gap">{{if .Missing}}
+          {{$ranges:=.Ranges}}<b>缺 {{count (len .Missing)}} 集</b>
+          {{if eq (len $ranges) 1}}<span>{{index $ranges 0}}</span>{{else}}<details><summary>{{len $ranges}} 处缺集</summary>{{range $ranges}}<span>{{.}}</span>{{end}}</details>{{end}}
+          {{else if eq (kind $r.ID) "电影"}}电影{{else}}缺整部剧{{end}}
+        </div>
+        {{if $.Give}}
+          <div class="choice">
+            {{if $r.Conflict}}需核对{{else if .Allowed}}<form method="post" hx-post="{{base}}/share/open" hx-target="#action" hx-swap="innerHTML show:top">
+            <input type="hidden" name="peer" value="{{.Name}}"><input type="hidden" name="id" value="{{$r.ID}}">
+            <button>{{if .Shared}}修改授权{{else}}选择文件{{end}}</button></form>
+            {{else if eq .Reason "配置分享"}}<a href="{{base}}/settings#storage">配置分享</a>{{else}}{{.Reason}}{{end}}
+            {{if .Shared}}{{template "revoke" (dirRow .Name $r.ID)}}{{end}}
+          </div>
+        {{else if and .Allowed (not $r.Conflict)}}
+          <form class="choice" method="post" hx-post="{{base}}/preview" hx-target="#action" hx-swap="innerHTML show:top" hx-disabled-elt="find button">
+            <input type="checkbox" class="batch" name="choice" aria-label="选择 {{.Name}} 的 {{$r.Name}}" value="{{.Name}}:{{$r.ID}}" data-work="{{$r.ID}}">
+            <input type="hidden" name="peer" value="{{.Name}}"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="quality" value="{{$.Quality}}">
+            <button aria-label="预览 {{.Name}} 的 {{$r.Name}}">{{if not $.Peer}}<span>{{.Name}}</span>{{end}}预览文件{{template "icon" "chevron-right"}}</button>
+          </form>{{if .Quality}}<small>{{.Quality}}</small>{{end}}
+        {{else}}<div>{{if not $.Peer}}{{.Name}} · {{end}}{{if $r.Conflict}}需核对{{else if eq .Reason "查看任务"}}<a href="{{base}}/tasks">查看任务</a>{{else if eq .Reason "配置接收"}}<a href="{{base}}/settings#storage">配置接收</a>{{else if eq .Reason "未授权"}}好友未授权文件{{else}}{{.Reason}}{{end}}</div>{{end}}
+      </div>
+    {{end}}</div>
+  </article>
+  {{end}}
+</div>
+<dialog id="work-detail" aria-labelledby="work-title">
+  <div class="summary"><h2 id="work-title"></h2><form method="dialog"><button class="quiet square" aria-label="关闭详情">{{template "icon" "x"}}</button></form></div>
+  <small id="work-info"></small><div id="work-body"></div>
+</dialog>
+{{else}}
+  <div class="panel empty">{{if and (eq .Filter "episodes") (not .HasEpisodes)}}尚未比对单集。请双方启用「按单集比对」，并请好友授权季集编号后再同步。{{else if or .Query .Type .Filter .Quality}}没有符合筛选条件的作品。{{else if not .Pairs}}尚无可比对的好友片单，请先同步好友。{{else}}所选范围内没有发现差异。{{end}}</div>
+{{end}}
+{{if gt .Pages 1}}<div class="pager"><button hx-get="{{base}}/rows?page={{.Prev}}" hx-include="#filters" hx-target="#board" hx-swap="innerHTML show:top" {{if not .Prev}}disabled{{end}}>{{template "icon" "chevron-left"}}上一页</button>{{.PageNo}} / {{.Pages}}<button hx-get="{{base}}/rows?page={{.Next}}" hx-include="#filters" hx-target="#board" hx-swap="innerHTML show:top" {{if gt .Next .Pages}}disabled{{end}}>下一页{{template "icon" "chevron-right"}}</button></div>{{end}}
+{{else}}
+<section class="panel getting-started">
+  <div>
+  {{if not .Configured}}
+    <h2>连接你的片库</h2>
+    <p>选择本机参与比对的媒体库。与好友配对后，这里会列出你缺少的作品和可选来源。</p>
+    <a class="button primary" href="{{base}}/settings">选择媒体库{{template "icon" "arrow-right"}}</a>
+  {{else if and (not .Peers) (not .Issues)}}
+    <h2>添加第一位好友</h2>
+    <p>生成邀请链接，或粘贴好友发来的完整链接。双方确认后，点击「刷新清单」比对片库。</p>
+    <a class="button primary" href="{{base}}/friends">好友配对{{template "icon" "arrow-right"}}</a>
+  {{else if .State.Waiting}}
+    <h2>正在等待片单</h2><p>两边片单就绪后自动比对，期间可以离开页面。</p><a class="button" href="{{base}}/friends">查看好友</a>
+  {{else if .Syncing}}
+    <h2>正在同步片单</h2><p>片单加载完成后，缺片清单会自动显示。</p>
+  {{else if and .State.Manual (not .Issues)}}
+    <h2>等待手动同步</h2><p>点击「刷新清单」更新本机和好友片单，也可以在「好友」页单独同步一位好友。</p>
+  {{else}}
+    <h2>暂时无法对比片库</h2><p>请按上方提示处理，再点击「刷新清单」。</p>
+    <a class="button" href="{{base}}/settings">查看本机设置{{template "icon" "arrow-right"}}</a>
+  {{end}}
+  </div>
+</section>
+<h2 class="subheading">配置状态</h2>
+<div class="panel connections">
+  <a href="{{base}}/settings">{{template "icon" "database"}}<div><strong>NovaEmby</strong><small>同步本机电影和剧集片单</small></div><span>{{if .HasCatalog}}已同步{{else if not .Configured}}待配置{{else if .Syncing}}同步中{{else}}未同步{{end}}</span>{{template "icon" "chevron-right"}}</a>
+  <a href="{{base}}/friends">{{template "icon" "users-round"}}<div><strong>好友</strong><small>与好友互相对比片库</small></div><span>{{if .Peers}}{{len .Peers}} 位好友{{else}}待配对{{end}}</span>{{template "icon" "chevron-right"}}</a>
+  <a href="{{base}}/settings#storage">{{template "icon" "hard-drive"}}<div><strong>文件目录</strong><small>设置接收和分享文件的位置</small></div><span>{{if and .HasShareDirs .HasDestinations}}已设置{{else if .HasShareDirs}}已设分享目录{{else if .HasDestinations}}已设接收目录{{else}}可选{{end}}</span>{{template "icon" "chevron-right"}}</a>
+</div>
+{{end}}
+<footer>{{template "icon" "shield-check"}}仅尝试秒传，遇到原片读取请求时会立即停止。</footer>
+{{end}}
+
+{{define "preview"}}
+<section class="panel preview">
+<div class="summary"><h2>核对 {{len .}} 部作品</h2><button type="button" class="quiet square" aria-label="关闭预览" data-dismiss>{{template "icon" "x"}}</button></div>
+<form method="post" hx-post="{{base}}/receive" hx-target="#action" hx-disabled-elt="find button[type=submit]" hx-confirm="仅尝试秒传。首个文件失败将中止整批任务，已成功的文件保留。确认提交？">
+{{range $i,$v:=.}}
+<details open><summary>{{.Name}} · {{.Peer}} · {{len .Files}} 个文件 · {{size .Total}}</summary>
+<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="peer" value="{{.Peer}}"><input type="hidden" name="digest" value="{{.Digest}}">
+<ul>{{range $k,$f:=.Files}}<li>
+<label class="choice"><input type="checkbox" name="file_{{$i}}_{{if $v.FileIndex}}{{index $v.FileIndex $k}}{{else}}{{$k}}{{end}}" {{if and (not (index $v.Existing .Name)) (or (not $v.Quality) (eq $v.Quality (resolution .Name)))}}checked{{end}}>
+<span>{{.Name}}{{if index $v.Existing .Name}} · 目标有同名项，请核对{{end}}</span></label><code>{{resolution .Name}} · {{size .Size}}</code>
+</li>{{end}}</ul>
+<label>接收目录<select name="target" required><option value="">请选择本机目录</option>{{range $k,$vdir:=.Dirs}}<option value="{{$k}}" {{if eq $v.Default $k}}selected{{end}}>{{$k}} · {{$vdir}}</option>{{end}}</select></label>
+</details>{{end}}
+<div class="savebar"><small>已跳过识别到的合并集号。画质据文件名判断，请确认版本。</small><button class="primary" type="submit">{{template "icon" "folder-down"}}确认秒传</button></div>
+</form></section>
+{{end}}
+{{define "message"}}<div class="notice">{{.}}<button type="button" aria-label="关闭提示" class="quiet square" data-dismiss>{{template "icon" "x"}}</button></div>{{end}}

@@ -1,0 +1,15 @@
+syntax="proto3";
+package clouddrive;
+option go_package="novamesh/internal/wire";
+message ListDir {string path=1;bool refresh=2;}
+message Entry {string name=2;string full=3;int64 size=4;int32 fileType=5;bool directory=30;bool forbidden=36;map<uint32,string> hashes=70;}
+message Items {repeated Entry entries=1;}
+message Start {string path=1;uint64 size=2;map<uint32,string> hashes=3;bool can_hash=4;}
+message ID {string id=1;}
+message Read {uint64 offset=1;uint64 length=2;bool lazy=3;}
+message RequestHash {uint32 kind=2;optional uint32 block=3;}
+message Status {int32 state=1;}
+message Event {string id=1;oneof event {Read read=2;RequestHash hash=3;Status status=4;}}
+message Hash {string id=1;uint64 hashed=2;uint64 size=3;int32 kind=4;optional string value=5;}
+message Empty {}
+message Cancel {string id=1;Empty cancel=2;}

@@ -1,0 +1,26 @@
+{{template "start" .Shell}}
+<div class="heading"><div><h1>任务</h1><p>仅尝试秒传。可以离开页面，遇到文件读取请求会停止整批。</p></div><a class="button" href="{{base}}/tasks">{{template "icon" "refresh-cw"}}刷新</a></div>
+<div id="action"></div>
+<div id="jobs">{{template "jobList" .}}</div>
+{{template "finish"}}
+{{define "jobList"}}
+{{if .Active}}<div hx-get="{{base}}/tasks?partial=1" hx-trigger="load delay:3s" hx-target="#jobs"></div>{{end}}
+{{range .Jobs}}{{$j:=.}}
+<section id="job-{{.Key}}" class="panel block">
+<div class="summary"><h2>{{.State}} <small>已核验 {{.Progress}}</small></h2>
+{{if .Active}}<form hx-post="{{base}}/tasks/cancel" method="post" hx-confirm="停止剩余文件？已核验的文件会保留。" hx-target="#jobs"><input type="hidden" name="key" value="{{.Key}}"><button class="compact">取消任务</button></form>{{end}}
+<small>{{.Created.Format "2006-01-02 15:04:05"}}</small></div>
+{{if .Message}}<p>{{.Message}}</p>{{end}}
+{{range .Works}}
+<details {{if $j.Active}}open{{end}} class="preview">
+<summary>{{.Name}} · {{.Peer}} → {{.Dir}}</summary>
+<small>TMDB · {{.ID}}</small>
+<ul>{{range .Files}}<li><span>{{.Name}}<small>{{size .Size}}{{if not .Checked.IsZero}} · {{.Checked.Format "01-02 15:04:05"}} 核验{{end}}</small></span><code>{{.State}}</code></li>{{end}}</ul>
+{{if or (eq $j.State "已停止") (eq $j.State "待核对")}}
+<form method="post" hx-post="{{base}}/preview" hx-target="#action" hx-swap="innerHTML show:top">
+<input type="hidden" name="previous" value="{{$j.Key}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="peer" value="{{.Peer}}"><button>重新核对剩余文件</button></form>
+{{end}}
+</details>
+{{end}}</section>
+{{else}}<div class="panel empty">还没有转存任务。<a href="{{base}}/">去补库</a></div>{{end}}
+{{end}}

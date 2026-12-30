@@ -1,0 +1,15 @@
+/dist/
+/config*.json
+/secrets/
+/data/
+/instances/
+/novamesh
+/novamesh-dev
+*.db
+*.db-*
+*.profile.json
+*.pairs.json
+*.key
+*.pem
+.env
+.DS_Store
