@@ -276,7 +276,7 @@ func TestPosterScope(t *testing.T) {
 	if err := os.WriteFile(file, original.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n.own = Library{Updated: time.Now(), Titles: Book{id: {ID: id, Name: "剧"}}, paths: map[string][]string{id: {dir + "/Season 1", dir}}}
+	n.own = Library{Updated: time.Now(), Titles: Book{id: {ID: id, Name: "剧"}}, itemIDs: map[string]string{id: "private-item-id"}, paths: map[string][]string{id: {dir + "/Season 1", dir}}}
 	p, q := &Peer{grant: key()}, &Peer{grant: key()}
 	n.cfg.Peers = map[string]*Peer{"bob": p, "carol": q}
 	call := func(route, id, token string, user *sdk.User) *sdk.Response {
@@ -301,7 +301,7 @@ func TestPosterScope(t *testing.T) {
 	}
 	set(true)
 	after := call("/v1/catalog", id, p.grant, nil)
-	if before.Header.Get("ETag") == after.Header.Get("ETag") || bytes.Contains(after.Body, []byte(dir)) || !bytes.Contains(after.Body, []byte(`"Posters":true`)) {
+	if before.Header.Get("ETag") == after.Header.Get("ETag") || bytes.Contains(after.Body, []byte(dir)) || bytes.Contains(after.Body, []byte("private-item-id")) || !bytes.Contains(after.Body, []byte(`"Posters":true`)) {
 		t.Fatal("incorrect catalog or ETag")
 	}
 	if call("/v1/poster", id, q.grant, nil).Status != 404 || call("/v1/poster", "tv/43", p.grant, nil).Status != 404 || call("/poster", file, "", admin).Status != 404 {
@@ -432,5 +432,58 @@ func TestFriendCountsMatchBoard(t *testing.T) {
 		if p.Total != count || p.Missing != 1 || p.WholeSeries() != 0 {
 			t.Fatalf("wrong totals for %s: %d, gaps %d", route, p.Total, p.Missing)
 		}
+	}
+}
+
+func TestNativeAndPeerArtwork(t *testing.T) {
+	a, b := pairNodes(t)
+	fixtureNode(t, a, b)
+	fixtureNode(t, b, a)
+	const id = "tv/30"
+	a.own.itemIDs = map[string]string{id: "local123"}
+	b.own.itemIDs = map[string]string{id: "private456"}
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "poster.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(f, image.NewRGBA(image.Rect(0, 0, 120, 180)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b.own.paths = map[string][]string{id: {dir}}
+	if err := b.cfg.setPolicy("alice", Policy{Episodes: true, Posters: true}); err != nil {
+		t.Fatal(err)
+	}
+	a.fetchPeer(t.Context(), "bob", a.cfg.Peers["bob"])
+	board := httptest.NewRecorder()
+	a.routes().ServeHTTP(board, httptest.NewRequest("GET", "/?filter=episodes", nil))
+	html := board.Body.String()
+	if !strings.Contains(html, `src="/emby/Items/local123/Images/Primary?`) || !strings.Contains(html, `data-fallback="/novamesh/poster?`) || strings.Contains(html, "private456") || strings.Contains(html, "#ZgotmplZ") {
+		t.Fatal("native artwork or scoped fallback did not render")
+	}
+	poster := func() int {
+		w := httptest.NewRecorder()
+		a.poster(w, httptest.NewRequest("GET", "/poster?id=tv/30&peer=bob", nil))
+		return w.Code
+	}
+	if poster() != 200 {
+		t.Fatal("fallback missing")
+	}
+	if err := b.cfg.setPolicy("alice", Policy{Episodes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if poster() != 404 {
+		t.Fatal("sender must re-check permission even for an old receiver snapshot")
+	}
+}
+
+func TestRenderFailureIsVisible(t *testing.T) {
+	w := httptest.NewRecorder()
+	render(w, "missing-template", "private")
+	if w.Code != 500 || strings.Contains(w.Body.String(), "private") {
+		t.Fatal("silent or sensitive rendering error")
 	}
 }

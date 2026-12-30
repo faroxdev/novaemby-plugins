@@ -13,6 +13,8 @@ import (
 var errUnchanged = errors.New("片单未变化")
 
 type scanProgress struct {
+	ID          string
+	Stopped     bool
 	Stage       string
 	Done, Total int
 }
@@ -164,7 +166,7 @@ func (n *node) syncView() SyncView {
 	}
 	sort.Strings(v.Waiting)
 	v.Poll = v.Poll || len(v.Waiting) > 0
-	v.Version = fingerprint([]any{rev, n.own.Updated, n.status[n.cfg.Name], n.refreshCancel != nil, n.cfg.catalogReady(), v.Manual})
+	v.Version = fingerprint([]any{rev, n.own.Updated, n.status[n.cfg.Name], n.progress.ID, n.progress.Stopped, n.cfg.catalogReady(), v.Manual})
 	return v
 }
 
@@ -181,7 +183,7 @@ func (n *node) syncStatus(w http.ResponseWriter, r *http.Request) {
 		v := catalogStatus{Scan: n.progress, Issue: n.status[n.cfg.Name], EpisodeError: n.own.episodeError,
 			Titles: len(n.own.Titles), Skipped: n.own.skipped, Abnormal: n.own.abnormal, Updated: n.own.Updated}
 		n.mu.RUnlock()
-		views.ExecuteTemplate(w, "catalogStatus", v)
+		render(w, "catalogStatus", v)
 		return
 	}
 	v := n.syncView()
@@ -189,5 +191,5 @@ func (n *node) syncStatus(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("version") != v.Version {
 		w.Header().Set("HX-Trigger", "catalogChanged")
 	}
-	views.ExecuteTemplate(w, "syncState", v)
+	render(w, "syncState", v)
 }

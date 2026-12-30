@@ -70,6 +70,6 @@ func (n *node) updates(w http.ResponseWriter, r *http.Request) {
 	text := n.changes.note
 	n.mu.Unlock()
 	if text != "" {
-		views.ExecuteTemplate(w, "changes", text)
+		render(w, "changes", text)
 	}
 }

@@ -220,7 +220,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 		if old, ok := pol.Shares[id]; ok {
 			v.Dirs = old.Dirs
 		}
-		views.ExecuteTemplate(w, "share", v)
+		render(w, "share", v)
 		return
 	}
 	if f.Get("formKey") != scope || op != "review" && op != "grant" {
@@ -249,7 +249,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 	v.Files = files
 	v.Seal = fingerprint([]any{scope, version, v.Dirs, files})
 	if op == "review" {
-		views.ExecuteTemplate(w, "grant", v)
+		render(w, "grant", v)
 		return
 	}
 	if !secureEqual(f.Get("seal"), v.Seal) {

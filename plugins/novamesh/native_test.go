@@ -412,3 +412,88 @@ func TestUnchangedScanReusesIndex(t *testing.T) {
 		t.Fatal("changes to local paths must rebuild the index")
 	}
 }
+
+func TestStopOnlyCurrentSync(t *testing.T) {
+	a := meshTest(t)
+	n := a.n
+	if err := n.finishSetup("home", "https://home.example"); err != nil {
+		t.Fatal(err)
+	}
+	v := n.cfg.prefs
+	v.ServerID, v.LibraryIDs = "server", []string{"7"}
+	if err := n.cfg.saveProfile(v); err != nil {
+		t.Fatal(err)
+	}
+	n.refresh()
+	previous := n.own.Updated
+	c := &waitingCatalog{&testCatalog{}, make(chan struct{}), make(chan struct{})}
+	n.hostCatalog = sdkCatalog{c}
+	n.startRefresh()
+	select {
+	case <-c.started:
+	case <-time.After(time.Second):
+		t.Fatal("not started")
+	}
+	n.mu.RLock()
+	id := n.progress.ID
+	n.mu.RUnlock()
+	call := func(method, path string, q url.Values) string {
+		t.Helper()
+		resp := a.serve(nil, &sdk.Request{Context: t.Context(), User: &sdk.User{IsAdmin: true}, Method: method, Path: meshPath + path, Query: q})
+		if resp.Status != 200 {
+			t.Fatal(resp.Status)
+		}
+		return string(resp.Body)
+	}
+	for _, q := range []url.Values{nil, {"scope": {"1"}}} {
+		if !strings.Contains(call("GET", "/sync-state", q), "stop="+id) {
+			t.Fatal("missing stop control")
+		}
+	}
+	if !strings.Contains(call("POST", "/refresh", url.Values{"stop": {"old"}}), "已结束") {
+		t.Fatal("accepted stale cancel")
+	}
+	if !strings.Contains(call("POST", "/refresh", url.Values{"stop": {id}}), "正在停止") {
+		t.Fatal("failed to cancel")
+	}
+	waitForCatalog(t, n)
+	if n.own.Updated != previous || !n.cfg.catalogReady() || n.status[n.cfg.Name] != "" || !n.progress.Stopped {
+		t.Fatal("invalidated saved scope or prior catalog")
+	}
+	n.hostCatalog = sdkCatalog{&testCatalog{}}
+	n.refresh()
+	if n.progress.Stopped || !n.own.Updated.After(previous) {
+		t.Fatal("could not start again")
+	}
+}
+
+type interruptedEpisodes struct {
+	*testCatalog
+	interrupt context.CancelFunc
+}
+
+func (h interruptedEpisodes) Item(ctx context.Context, _ string) (*sdk.Item, error) {
+	h.interrupt()
+	return nil, ctx.Err()
+}
+
+func TestInterruptedFirstEpisodeScan(t *testing.T) {
+	a := meshTest(t)
+	n := a.n
+	v := n.cfg.prefs
+	v.ServerID, v.LibraryIDs, v.IndexEpisodes = "server", []string{"7"}, true
+	if err := n.cfg.saveProfile(v); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n.hostCatalog = sdkCatalog{interruptedEpisodes{&testCatalog{}, cancel}}
+	run := n.prepareRefresh(ctx, nil)
+	if !errors.Is(run(), context.Canceled) {
+		t.Fatal("not interrupted")
+	}
+	got, err := n.catalog.read(localSource)
+	if err != nil || n.own.Updating || got.Updating || len(got.Titles) != 3 || got.episodeError == "" || n.status[n.cfg.Name] != "" {
+		t.Fatal("left a permanent in-progress snapshot", err)
+	}
+}

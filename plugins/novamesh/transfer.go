@@ -80,7 +80,7 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 	v.Digest = fingerprint([]any{v.Files, version, scope, id, policyID(peer, p), v.Dirs})
 	return v, nil
 }
-func result(w http.ResponseWriter, msg string) { views.ExecuteTemplate(w, "message", msg) }
+func result(w http.ResponseWriter, msg string) { render(w, "message", msg) }
 func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	if err := r.ParseForm(); err != nil {
@@ -213,7 +213,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		j.Works = append(j.Works, work)
 	}
 	if !submit {
-		views.ExecuteTemplate(w, "preview", previews)
+		render(w, "preview", previews)
 		return
 	}
 	if e := n.enqueue(j); e != nil {

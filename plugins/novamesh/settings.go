@@ -66,7 +66,7 @@ func (n *node) requireSetup(next http.Handler) http.Handler {
 		if r.Method == "GET" {
 			switch r.URL.Path {
 			case "/", "/settings", "/friends", "/tasks":
-				views.ExecuteTemplate(w, "setup.html", Profile{Alias: alias})
+				render(w, "setup.html", Profile{Alias: alias})
 				return
 			}
 		}
@@ -103,7 +103,7 @@ func (n *node) settings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.Header().Set("HX-Redirect", "/settings#nova")
-			views.ExecuteTemplate(w, "setupSaved", nil)
+			render(w, "setupSaved", nil)
 			return
 		case "libraries":
 			if err := n.selectLibraries(r.PostForm); err != nil {
@@ -141,5 +141,5 @@ func (n *node) settings(w http.ResponseWriter, r *http.Request) {
 	v.Selection = n.cfg.selectionKey()
 	v.HasRead, v.HasWrite = n.source != nil, n.receiver != nil
 	n.mu.RUnlock()
-	views.ExecuteTemplate(w, tmpl, v)
+	render(w, tmpl, v)
 }

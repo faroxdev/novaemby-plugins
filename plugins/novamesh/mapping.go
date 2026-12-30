@@ -258,7 +258,7 @@ func (n *node) infer(w http.ResponseWriter, r *http.Request) {
 				result(w, res.err.Error())
 				return
 			}
-			views.ExecuteTemplate(w, "suggestions", res.row)
+			render(w, "suggestions", res.row)
 			return
 		}
 	case <-ctx.Done():

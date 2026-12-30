@@ -181,6 +181,15 @@ func TestFriendScope(t *testing.T) {
 	}
 }
 func TestKnownGaps(t *testing.T) {
+	files := []Video{{Name: "S01E01.mkv"}, {Name: "S01E02.mkv"}, {Name: "S01E03.mkv"}, {Name: "S01E04-E05.mkv"}, {Name: "S02E02.mkv"}}
+	got, err := filesForGap([]int{1001, 1002}, []int{1001, 1003, 1004}, files)
+	if err != nil || len(got) != 1 || got[0].Name != "S01E03.mkv" {
+		t.Fatal("offered files do not match the gap", got, err)
+	}
+	if _, err := filesForGap([]int{1001}, []int{1001, 2001}, files); err == nil {
+		t.Fatal("missing episode must match an explicit file")
+	}
+
 	if diffEpisodes(nil, []int{1001, 1999}) != nil || !slices.Equal(diffEpisodes([]int{1001}, []int{1001, 1999}), []int{1999}) {
 		t.Fatal("invented gap")
 	}

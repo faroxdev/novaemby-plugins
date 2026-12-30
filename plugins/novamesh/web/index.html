@@ -41,20 +41,24 @@
   <div role="status">
     {{if .Peer}}<strong>{{.Peer}}</strong>{{else}}全部好友{{end}}
     {{if not .Pairs}} · 等待同步{{else if or .Query .Type .Filter .Quality}} · 找到 {{count .Total}} 部 <a href="{{base}}/?peer={{.Peer}}{{if .Give}}&amp;view=give{{end}}">清除筛选</a>
-    {{else}} · {{if .Give}}好友缺少{{else}}本机缺少{{end}} {{count .Movies}} 部电影 · {{count .WholeSeries}} 部整剧{{if .HasEpisodes}} · {{count .Missing}} 部剧缺集{{else}} · 未比对单集{{end}}{{end}}
+    {{else}} · {{if .Give}}好友缺少{{else}}本机缺少{{end}} <span class="metric">{{count .Movies}} 部电影</span> · <span class="metric">{{count .WholeSeries}} 部整剧</span>{{if .HasEpisodes}} · <span class="metric">{{count .Missing}} 部剧缺集</span>{{else}} · 未比对单集{{end}}{{end}}
   </div>
-  <time>本机更新于 {{.Updated}}</time>{{if .CanBatch}}<button id="batch-preview" class="compact" disabled hx-post="{{base}}/preview" hx-include=".batch:checked, #filters [name=quality]" hx-target="#action" hx-swap="innerHTML show:top" hx-disabled-elt="this">批量预览</button>{{end}}
+  <time>本机更新于 {{.Updated}}</time>{{if .Rows}}<button type="button" class="quiet compact" id="switch-layout" aria-controls="works">{{if .ListView}}显示海报{{else}}显示列表{{end}}</button>{{end}}{{if .CanBatch}}<button id="batch-preview" class="compact" disabled hx-post="{{base}}/preview" hx-include=".batch:checked, #filters [name=quality]" hx-target="#action" hx-swap="innerHTML show:top" hx-disabled-elt="this">批量预览</button>{{end}}
 </div>
-{{if .Rows}}<div class="catalog">
+{{if .Rows}}<div class="catalog{{if .ListView}} list{{end}}" id="works">
   {{range .Rows}}
   <article class="record">
     <button type="button" class="cover" aria-label="查看《{{.Name}}》详情" data-title="{{.Name}}" data-info="{{kind .ID}}{{if .Year}} · {{.Year}}{{end}} · TMDB {{.ID}}">
       <span class="no-art">{{if eq (kind .ID) "电影"}}{{template "icon" "film"}}{{else}}{{template "icon" "tv"}}{{end}}<strong>{{.Name}}</strong>{{if .Year}}<span>{{.Year}}</span>{{end}}</span>
-      {{if and (not .Conflict) (or .LocalPoster .PosterPeer)}}<img alt="" width="360" height="540" decoding="async" loading="lazy" src="{{base}}/poster?id={{.ID}}{{if .PosterPeer}}&amp;peer={{.PosterPeer}}{{end}}">{{end}}
+      {{if and (not .Conflict) (or .ItemID .LocalPoster .PosterPeer)}}
+      <img alt="" width="360" height="540" decoding="async" loading="lazy"
+        {{if .ItemID}}src="/emby/Items/{{.ItemID}}/Images/Primary?MaxWidth=360&amp;MaxHeight=540&amp;Quality=84"
+          {{if or .LocalPoster .PosterPeer}}data-fallback="{{base}}/poster?id={{.ID}}{{if .PosterPeer}}&amp;peer={{.PosterPeer}}{{end}}"{{end}}
+        {{else}}src="{{base}}/poster?id={{.ID}}{{if .PosterPeer}}&amp;peer={{.PosterPeer}}{{end}}"{{end}}>
+      {{end}}
     </button>
-    <div class="caption"><strong title="{{.Name}}">{{.Name}}</strong>{{if .Year}}<span>{{.Year}}</span>{{end}}</div>
-    {{if .Conflict}}<small class="error">来源年份不一致，请先核对</small>{{end}}
-    <div class="sources">{{$r:=.}}{{range .Sources}}
+    <div class="caption"><button type="button" title="{{.Name}}" aria-label="查看{{.Name}}详情">{{.Name}}</button>{{if .Year}}<span>{{.Year}}</span>{{end}}</div>
+    <div class="sources">{{if .Conflict}}<small class="error">来源年份不一致，请先核对</small>{{end}}{{$r:=.}}{{range .Sources}}
       <div class="source-item" data-name="{{.Name}}">
         <div class="gap">{{if .Missing}}
           {{$ranges:=.Ranges}}<b>缺 {{count (len .Missing)}} 集</b>

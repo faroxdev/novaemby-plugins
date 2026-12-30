@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"embed"
@@ -36,6 +37,17 @@ var views = template.Must(template.New("app").Funcs(template.FuncMap{"base": fun
 	}
 	return "剧集"
 }, "size": func(n int64) string { return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30)) }}).ParseFS(web, "web/*.html"))
+
+// Do not return a successful but incomplete page if rendering fails.
+func render(w http.ResponseWriter, name string, model any) {
+	var body bytes.Buffer
+	if err := views.ExecuteTemplate(&body, name, model); err != nil {
+		log.Printf("render %s: %T", name, err)
+		http.Error(w, "页面生成失败，请刷新后重试", http.StatusInternalServerError)
+		return
+	}
+	_, _ = body.WriteTo(w)
+}
 
 const meshPath = "/novamesh"
 
@@ -109,7 +121,7 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	n.refreshCancel = cancel
-	n.progress = scanProgress{Stage: "连接片库"}
+	n.progress = scanProgress{ID: key()[:16], Stage: "连接片库"}
 	browse, version := n.catalogReader(), n.novaVersion
 	includeEpisodes := n.cfg.prefs.IndexEpisodes
 	return func() error {
@@ -119,7 +131,7 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 			current := n.novaVersion == version
 			if current {
 				n.refreshCancel = nil
-				n.progress = scanProgress{}
+				n.progress = scanProgress{Stopped: n.progress.Stopped}
 			}
 			n.mu.Unlock()
 			if current && n.afterRefresh != nil && n.lifetime().Err() == nil {
@@ -134,7 +146,7 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 			own, e = scanNova(ctx, browse, includeEpisodes, func(kind string, done, total int) {
 				n.mu.Lock()
 				if n.novaVersion == version {
-					n.progress = scanProgress{stageLabel(kind), done, total}
+					n.progress.Stage, n.progress.Done, n.progress.Total = stageLabel(kind), done, total
 				}
 				n.mu.Unlock()
 				if progress != nil && done == 0 {
@@ -166,8 +178,8 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 			return context.Canceled
 		}
 		if ctx.Err() != nil {
-			if n.own.Updating {
-				n.status[n.cfg.Name] = "季集同步中断，请重新刷新片单"
+			if err := n.finishInterruptedPass(); err != nil {
+				n.status[n.cfg.Name] = "单集同步中断，请重新刷新片单"
 			}
 			n.mu.Unlock()
 			return ctx.Err()
@@ -188,7 +200,7 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 			n.tasks.reconcileScan(own, includeEpisodes)
 			delete(n.status, n.cfg.Name)
 		}
-		n.progress = scanProgress{Stage: "同步好友"}
+		n.progress.Stage, n.progress.Done, n.progress.Total = "同步好友", 0, 0
 		snapshot := maps.Clone(n.cfg.Peers)
 		n.mu.Unlock()
 		if progress != nil {
@@ -202,6 +214,9 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 				return err
 			}
 			n.fetchPeer(ctx, name, p)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		n.updateChanges()
 		if e != nil {
@@ -228,6 +243,9 @@ func (n *node) fetchPeer(ctx context.Context, name string, p *Peer) {
 		b.etag = old.etag
 	}
 	err := remote(ctx, p, "/v1/catalog", &b)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
 	if errors.Is(err, errUnchanged) {
 		n.mu.Lock()
 		if n.cfg.Peers[name] == p {
@@ -333,6 +351,7 @@ type Row struct {
 	Title
 	Sources     []Source
 	LocalPoster bool
+	ItemID      string
 	PosterPeer  string
 	Conflict    bool
 	Available   bool
@@ -353,6 +372,7 @@ type Page struct {
 	Give                                        bool
 	Missing                                     int
 	CanBatch                                    bool
+	ListView                                    bool
 
 	Movies, Series, Multi, Total, PageNo, Pages, Prev, Next int
 	Peers                                                   []string
@@ -580,6 +600,7 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 	v.Pages = max(1, (v.Total+pageSize-1)/pageSize)
 	v.PageNo = min(v.Pages, max(v.PageNo, 1))
 	v.Prev, v.Next = v.PageNo-1, v.PageNo+1
+	artwork := 0
 	for _, x := range filtered[(v.PageNo-1)*pageSize : min(v.PageNo*pageSize, v.Total)] {
 		r := &Row{Title: x.Title, Available: x.available, Conflict: x.conflict, LocalPoster: len(own.paths[x.ID]) > 0, Sources: make([]Source, 0, x.count)}
 		for _, p := range peers {
@@ -592,9 +613,16 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			}
 			r.Sources = append(r.Sources, p.source(x.ID, missing, v.Give, pending))
 		}
+		if id := own.itemIDs[x.ID]; hostObjectID.MatchString(id) && own.Titles[x.ID].ID == x.ID {
+			r.ItemID = id
+		}
+		if !r.Conflict && (r.LocalPoster || r.PosterPeer != "" || r.ItemID != "") {
+			artwork++
+		}
 		v.CanBatch = v.CanBatch || (!v.Give && r.Available && !r.Conflict)
 		v.Rows = append(v.Rows, r)
 	}
+	v.ListView = artwork*2 < len(v.Rows)
 }
 
 func (n *node) routes() http.Handler {
@@ -624,7 +652,7 @@ func (n *node) routes() http.Handler {
 	admin.HandleFunc("POST /friends/{action}", n.friendAction)
 	mux.HandleFunc("POST /v1/pair/request", n.requestPair)
 	mux.HandleFunc("POST /v1/pair/accept", n.acceptPair)
-	admin.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { views.ExecuteTemplate(w, "index.html", n.page(r)) })
+	admin.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { render(w, "index.html", n.page(r)) })
 	admin.HandleFunc("GET /rows", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		for k, v := range q {
@@ -633,13 +661,29 @@ func (n *node) routes() http.Handler {
 			}
 		}
 		w.Header().Set("HX-Replace-Url", meshPath+"/?"+q.Encode())
-		views.ExecuteTemplate(w, "dashboard", n.page(r))
+		render(w, "dashboard", n.page(r))
 	})
 	admin.HandleFunc("POST /refresh", func(w http.ResponseWriter, r *http.Request) {
+		// A click in an old tab must never cancel a newer scan.
+		if q := r.URL.Query(); q.Has("stop") {
+			n.mu.Lock()
+			active := n.refreshCancel != nil && n.progress.ID != "" && n.progress.ID == q.Get("stop")
+			if active {
+				n.progress.Stopped = true
+				n.refreshCancel()
+			}
+			n.mu.Unlock()
+			if active {
+				fmt.Fprint(w, "正在停止同步…")
+			} else {
+				fmt.Fprint(w, "这次同步已结束")
+			}
+			return
+		}
 		r.ParseForm()
 		r.URL.RawQuery = r.PostForm.Encode()
 		n.startRefresh()
-		views.ExecuteTemplate(w, "dashboard", n.page(r))
+		render(w, "dashboard", n.page(r))
 	})
 	admin.HandleFunc("POST /preview", n.transfer)
 	admin.HandleFunc("POST /receive", n.transfer)

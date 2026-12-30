@@ -23,6 +23,8 @@ func TestCatalogIndexAndRestore(t *testing.T) {
 	}
 	open(a)
 	b.own.Titles["movie/30"] = Title{"movie/30", "另一个故事", 2026}
+	a.own.itemIDs = map[string]string{"tv/30": "only-here"}
+	b.own.itemIDs = map[string]string{"tv/30": "not-here"}
 	b.own.Posters = true
 	b.own.paths = map[string][]string{"tv/30": {"/private"}}
 	if err := a.indexSnapshot(localSource, a.own); err != nil {
@@ -44,7 +46,7 @@ func TestCatalogIndexAndRestore(t *testing.T) {
 	}
 	restored := &node{cfg: a.cfg, peers: map[string]Library{}}
 	open(restored)
-	if !restored.peers["bob"].Posters || !reflect.DeepEqual(m, restored.comparison("bob")) || !reflect.DeepEqual(restored.own.paths, a.own.paths) || len(restored.peers["bob"].paths) != 0 {
+	if restored.own.itemIDs["tv/30"] != "only-here" || len(restored.peers["bob"].itemIDs) != 0 || !restored.peers["bob"].Posters || !reflect.DeepEqual(m, restored.comparison("bob")) || !reflect.DeepEqual(restored.own.paths, a.own.paths) || len(restored.peers["bob"].paths) != 0 {
 		t.Fatal("restore failed or leaked remote paths")
 	}
 	peer := restored.peers["bob"]

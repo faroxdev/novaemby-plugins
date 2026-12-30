@@ -192,6 +192,9 @@ func (a *meshApp) syncTask(h *sdk.Host, task *sdk.Task) (string, error) {
 		return "", sdk.Skip("片单正在同步")
 	}
 	if err := run(); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return "", sdk.Skip("本次同步已停止")
+		}
 		return "", err
 	}
 	n.mu.RLock()
@@ -224,7 +227,7 @@ func (a *meshApp) changed(_ *sdk.Host, ev sdk.Event) {
 func (a *meshApp) schedule() {
 	n := a.n
 	n.mu.RLock()
-	initial := n.cfg.catalogReady() && n.cfg.prefs.Minutes > 0 && (n.own.Updating || stale(n.own))
+	initial := n.cfg.catalogReady() && n.cfg.prefs.Minutes > 0 && (n.own.episodeError != "" || stale(n.own))
 	n.mu.RUnlock()
 	if initial {
 		n.startRefresh()

@@ -336,7 +336,7 @@ func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" || r.URL.Query().Get("partial") == "1" || r.Header.Get("HX-Request") == "true" {
 		tmpl = "jobList"
 	}
-	views.ExecuteTemplate(w, tmpl, struct {
+	render(w, tmpl, struct {
 		Shell
 		Jobs   []Job
 		Active bool

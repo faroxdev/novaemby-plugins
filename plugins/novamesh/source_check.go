@@ -169,5 +169,5 @@ func (n *node) checkSources(w http.ResponseWriter, r *http.Request) {
 		report.Hashes += s.Hashes
 		report.Samples = append(report.Samples, s)
 	}
-	views.ExecuteTemplate(w, "sourceReport", report)
+	render(w, "sourceReport", report)
 }

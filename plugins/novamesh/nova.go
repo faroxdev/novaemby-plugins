@@ -30,6 +30,7 @@ type Library struct {
 	Quality                      map[string]string `json:",omitempty"`
 	// The server's local filesystem layout never belongs to the peer protocol.
 	paths             map[string][]string
+	itemIDs           map[string]string
 	skipped, abnormal int
 	episodeError      string
 }
@@ -73,7 +74,7 @@ func (l *Library) addDir(id, dir string) {
 	l.paths[id] = append(l.paths[id], dir)
 }
 func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, report scanReport, publishTitles func(Library)) (Library, error) {
-	l := Library{Titles: Book{}, paths: map[string][]string{}}
+	l := Library{Titles: Book{}, paths: map[string][]string{}, itemIDs: map[string]string{}}
 	series := map[string]string{}
 	for _, kind := range []string{"Movie", "Series"} {
 		err := browse(ctx, kind, report, func(x catalogItem) {
@@ -86,6 +87,11 @@ func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, r
 				return
 			}
 			l.Titles[id] = Title{id, x.Name, x.Year}
+			// A local administrator can load native thumbnails using the host
+			// session. Item IDs stay local, independent of the peer protocol.
+			if hostObjectID.MatchString(x.ID) && x.ID != "0" {
+				l.itemIDs[id] = x.ID
+			}
 			if kind == "Series" {
 				if k := x.ID; k != "" && k != "null" {
 					series[k] = id

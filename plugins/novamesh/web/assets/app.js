@@ -323,19 +323,50 @@ document.addEventListener("htmx:load", ({detail}) => {
 updateSyncHelp();
 loadLibraries();
 
-// Keep the title visible if the owner has no cover or withdraws access.
-function showCover(img) {
-  if (img.matches(".cover img") && img.naturalWidth) img.classList.add("loaded");
+// With no cover permissions the compact view is usually more useful.
+// A manual choice is local to this browser and survives filtering.
+function applyLayout(list) {
+  byID("works")?.classList.toggle("list", list);
+  const button = byID("switch-layout");
+  if (button) button.textContent = list ? "显示海报" : "显示列表";
 }
-document.addEventListener("load", e => {
-  if (e.target instanceof HTMLImageElement) showCover(e.target);
-}, true);
+function restoreLayout() {
+  try {
+    const view = localStorage.getItem("novamesh.layout");
+    if (view) applyLayout(view === "list");
+  } catch {}
+}
+restoreLayout();
+
+// A missing native image can fall back to the scoped thumbnail endpoint.
+// No credentials or image URLs leave the current origin.
+function showCover(img) {
+  if (!img.matches(".cover img") || !img.complete) return;
+  if (img.naturalWidth) {
+    img.classList.add("loaded");
+  } else if (img.dataset.fallback) {
+    img.src = img.dataset.fallback;
+    delete img.dataset.fallback;
+  }
+}
+for (const type of ["load", "error"]) {
+  document.addEventListener(type, event => {
+    if (event.target instanceof HTMLImageElement) showCover(event.target);
+  }, true);
+}
 document.querySelectorAll(".cover img").forEach(showCover);
 
 document.addEventListener("click", event => {
-  const cover = event.target.closest(".cover");
-  if (!cover) return;
-  const record = cover.closest(".record");
+  if (event.target.closest("#switch-layout")) {
+    const list = !byID("works").classList.contains("list");
+    applyLayout(list);
+    try { localStorage.setItem("novamesh.layout", list ? "list" : "grid"); } catch {}
+    return;
+  }
+  const target = event.target.closest(".cover, .caption button");
+  if (!target) return;
+  const record = target.closest(".record");
+  const cover = record.querySelector(".cover");
   byID("work-title").textContent = cover.dataset.title;
   byID("work-info").textContent = cover.dataset.info;
   const body = byID("work-body");
@@ -381,7 +412,10 @@ document.addEventListener("change", ({target}) => {
   updateBatch();
 });
 document.addEventListener("htmx:afterSettle", ({detail}) => {
-  if (detail.target.id === "board") updateBatch();
+  if (detail.target.id === "board") {
+    restoreLayout();
+    updateBatch();
+  }
 });
 window.addEventListener("pageshow", updateBatch);
 

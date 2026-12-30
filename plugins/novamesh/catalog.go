@@ -29,6 +29,10 @@ const schema = `
  etag TEXT NOT NULL, syncing INTEGER NOT NULL, skipped INTEGER NOT NULL,
  abnormal INTEGER NOT NULL, episode_error TEXT NOT NULL, episode_count INTEGER NOT NULL
  ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS local_items(
+ source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE,
+ ids TEXT NOT NULL
+ ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS poster_sources(
  source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE
  ) WITHOUT ROWID;
@@ -111,6 +115,9 @@ func (n *node) openCatalog() error {
 		if src == localSource {
 			l.versionCatalog()
 			n.own = l
+			if err := n.finishInterruptedPass(); err != nil {
+				return err
+			}
 		} else {
 			n.peers[src] = l
 		}
@@ -140,6 +147,19 @@ func (c catalogStore) read(src string) (Library, error) {
 		return l, err
 	}
 	l.Updated = time.Unix(0, updated)
+	if src == localSource {
+		var ids string
+		err := c.db.QueryRow("SELECT ids FROM local_items WHERE source=?", src).Scan(&ids)
+		switch err {
+		case sql.ErrNoRows: // Snapshots from the previous version have no item IDs.
+		case nil:
+			if json.Unmarshal([]byte(ids), &l.itemIDs) != nil {
+				return l, invalid
+			}
+		default:
+			return l, err
+		}
+	}
 	rows, err := c.db.Query("SELECT kind||'/'||tmdb,name,year,offered,quality,paths FROM titles WHERE source=?", src)
 	if err != nil {
 		return l, err
@@ -211,6 +231,15 @@ func writeSource(tx *sql.Tx, src, binding string, l Library) error {
 	}
 	if _, err := tx.Exec("INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?)", src, binding, l.Updated.UnixNano(), l.etag, l.Updating, l.skipped, l.abnormal, l.episodeError, count); err != nil {
 		return err
+	}
+	if src == localSource && len(l.itemIDs) > 0 {
+		ids, err := json.Marshal(l.itemIDs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO local_items(source,ids) VALUES(?,?)", src, string(ids)); err != nil {
+			return err
+		}
 	}
 	if src != localSource && l.Posters {
 		if _, err := tx.Exec("INSERT INTO poster_sources(source) VALUES (?)", src); err != nil {
@@ -330,12 +359,31 @@ func sqlCompare(q catalogQuery, peer string) (pairResult, error) {
 	return m, nil
 }
 
+// On the first scan, titles are already complete before the optional
+// episode pass starts. A cancellation or restart must not leave peers
+// polling a snapshot that will never finish.
+func (n *node) finishInterruptedPass() error {
+	if !n.own.Updating {
+		return nil
+	}
+	const message = "上次单集同步中断，已保留整部片单。请刷新清单后再比对缺集。"
+	if n.catalog.db != nil {
+		if _, err := n.catalog.db.Exec("UPDATE snapshots SET syncing=0,episode_error=? WHERE source=?", message, localSource); err != nil {
+			return err
+		}
+	}
+	n.own.Updating = false
+	n.own.episodeError = message
+	return nil
+}
+
 // A repeat scan often changes only the timestamp. Keep the rows, paths and
 // already computed differences if every indexed value is unchanged.
 func (n *node) persistOwn(next Library) error {
 	old := n.own
 	if n.catalog.db != nil && old.titleVersion != "" && old.titleVersion == next.titleVersion &&
-		old.episodeVersion == next.episodeVersion && !old.Updating && maps.EqualFunc(old.paths, next.paths, slices.Equal[[]string]) {
+		old.episodeVersion == next.episodeVersion && !old.Updating && maps.Equal(old.itemIDs, next.itemIDs) &&
+		maps.EqualFunc(old.paths, next.paths, slices.Equal[[]string]) {
 		res, err := n.catalog.db.Exec("UPDATE snapshots SET updated=?, skipped=?, abnormal=?, episode_error=? WHERE source=? AND binding=?", next.Updated.UnixNano(), next.skipped, next.abnormal, next.episodeError, localSource, n.binding(localSource))
 		if err != nil {
 			return err

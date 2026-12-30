@@ -271,7 +271,7 @@ func (n *node) showFriends(w http.ResponseWriter, msg string, full bool) {
 	if full {
 		tmpl = "friends.html"
 	}
-	views.ExecuteTemplate(w, tmpl, v)
+	render(w, tmpl, v)
 }
 func (n *node) friends(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")

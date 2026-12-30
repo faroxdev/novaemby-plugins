@@ -4,8 +4,12 @@
 <div>本机 · {{.Stage}}{{if .Total}} <span>{{count .Done}} / {{count .Total}}</span><progress aria-label="{{.Stage}}" value="{{.Done}}" max="{{.Total}}"></progress>{{else if .Done}} · 已读取 {{count .Done}} 条{{end}}</div>
 {{end}}{{end}}
 {{range .Waiting}}<div>{{.}}</div>{{end}}
-{{if .Scan.Stage}}<small>片单同步完成后自动比对</small>{{end}}
+{{if .Scan.Stage}}<small>片单同步完成后自动比对</small>{{template "stopScan" .Scan}}{{end}}
 </section>{{end}}
+{{if and .Scan.Stopped (not .Scan.Stage)}}<p class="sync-info" role="status">本次同步已停止，已保存的设置和片单保留。</p>{{end}}
+{{end}}
+{{define "stopScan"}}
+{{if .Stopped}}<small>正在停止同步…</small>{{else if .ID}}<button type="button" class="compact" hx-post="{{base}}/refresh?stop={{.ID}}" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="this">停止同步</button>{{end}}
 {{end}}
 
 {{define "pairStats"}}
@@ -35,7 +39,7 @@
 
 {{define "catalogStatus"}}
 <div class="boundary" {{if .Scan.Stage}}hx-get="{{base}}/sync-state?scope=1" hx-trigger="load delay:3s" hx-swap="outerHTML"{{end}}>
-{{if .Scan.Stage}}正在同步 · {{.Scan.Stage}}{{if .Scan.Done}} · 已读取 {{count .Scan.Done}} 条{{end}}{{end}}
+{{if .Scan.Stage}}正在同步 · {{.Scan.Stage}}{{if .Scan.Done}} · 已读取 {{count .Scan.Done}} 条{{end}}{{template "stopScan" .Scan}}{{else if .Scan.Stopped}}本次同步已停止{{end}}
 {{if .Titles}}<small>已索引 {{count .Titles}} 部作品 · {{.Updated.Local.Format "01-02 15:04"}}</small>{{end}}
 {{if .Issue}}<small class="error">{{.Issue}}</small>{{end}}
 {{if .Skipped}}<small>无有效编号或片名的条目 {{count .Skipped}} 条</small>{{end}}

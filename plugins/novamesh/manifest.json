@@ -1,7 +1,7 @@
 {
   "id": "novamesh",
   "name": "NovaMesh",
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0",
   "protocol": 1,
   "dynamicLibraries": true,
   "minServerVersion": "0.18.13",
