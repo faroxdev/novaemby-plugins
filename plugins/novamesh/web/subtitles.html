@@ -1,7 +1,7 @@
 {{template "start" .Shell}}
 <div class="heading"><h1>核对历史字幕</h1><a href="{{base}}/tasks">返回转存</a></div>
 <section class="panel block">
-<p>检查已结束任务中核验成功的视频，按好友和原接收位置去重。核对会向原好友发送作品编号、文件名、大小和 SHA1，仅查询清单。补传需逐条确认。视频已移走或任务记录已清理时，无法核对原目录。请先在好友页开启字幕接收，并请对方允许分享。</p>
+<p>核对已结束任务中通过验证的视频。需双方开启字幕授权。核对时只向原好友发送作品编号、原文件名、大小和 SHA1，查询字幕清单。补传前需逐条确认。</p>
 <div id="audit">{{template "audit" .}}</div>
 </section>
 {{template "finish"}}
@@ -10,13 +10,23 @@
 {{$route:=printf "%s/tasks/subtitles" base}}
 {{if .Running}}<div hx-get="{{$route}}?partial=1&amp;filter={{.Filter}}&amp;page={{.Page}}" hx-trigger="every 2s" hx-sync="#audit:drop" hx-target="#audit"></div>{{end}}
 {{if .Message}}<div class="notice" role="status">{{.Message}}</div>{{end}}
+{{if not .Running}}
+<form class="audit-start" hx-post="{{$route}}" hx-target="#audit" hx-sync="#audit:replace" method="post">
+<label for="audit-to">整理后的 CD2 媒体库目录（可选）</label>
+<div class="picker"><input id="audit-to" name="to" value="{{.To}}" placeholder="/网盘/media/library"><button type="button" data-pick="write">浏览</button></div>
+<small>留空只查原接收目录，支持改名。若视频已移动，请用接收密钥选择整理目录。插件按 TMDB 编号查找当前位置，再核对大小和 SHA1。</small>
+<details {{if .From}}open{{end}}><summary>对应的 NovaEmby 根目录（两端目录名不同时填写）</summary>
+<label>NovaEmby 中的对应目录<input name="from" value="{{.From}}" placeholder="/strm/media/library"></label></details>
+<button class="primary" name="op" value="start">核对全部已完成视频</button>
+</form>
+{{end}}
 <div class="task-overview">
 <strong>已核对 {{.Done}} / {{.Total}} 个视频</strong><span>缺 {{.Missing}} 个字幕</span><span>无法核对 {{.Issues}} 个视频</span>
-<form class="task-tools" hx-post="{{$route}}" hx-target="#audit" hx-sync="#audit:replace" method="post">{{if .Running}}<button name="op" value="stop">停止核对</button>{{else}}<button class="primary" name="op" value="start">核对全部已完成视频</button>{{end}}</form>
+{{if .Running}}<form class="task-tools" hx-post="{{$route}}" hx-target="#audit" hx-sync="#audit:replace" method="post"><button name="op" value="stop">停止核对</button></form>{{end}}
 </div>
 <div class="task-search"><a href="{{$route}}" {{if not .Filter}}aria-current="page"{{end}}>全部</a><a href="{{$route}}?filter=missing" {{if eq .Filter "missing"}}aria-current="page"{{end}}>缺字幕</a><a href="{{$route}}?filter=issues" {{if eq .Filter "issues"}}aria-current="page"{{end}}>无法核对</a></div>
-{{range .Rows}}<div class="watch-row"><div><strong>{{.Title}}</strong> · {{.Peer}}<small>{{.Name}}</small></div><div>{{.Status}}{{range .Names}}<small>{{.}}</small>{{end}}</div>
-{{if and .Missing (not $.Running)}}<form hx-post="{{$route}}?filter={{$.Filter}}&amp;page={{$.Page}}" hx-target="#audit" hx-disabled-elt="find button" hx-confirm="重新核对后，仅补传这条视频缺少的匹配字幕到原接收目录？不会覆盖同名文件。" method="post"><input type="hidden" name="key" value="{{.Key}}"><button class="compact" name="op" value="repair">补传字幕</button></form>{{end}}</div>
+{{range .Rows}}<div class="watch-row"><div><strong>{{.Title}}</strong> · {{.Peer}}<small>原文件 · {{.Name}}</small>{{if .Location}}<small class="audit-path">当前视频 · {{.Location}}</small>{{end}}</div><div>{{.Status}}{{range .Names}}<small>{{.}}</small>{{end}}</div>
+{{if and .Missing (not $.Running)}}<form hx-post="{{$route}}?filter={{$.Filter}}&amp;page={{$.Page}}" hx-target="#audit" hx-disabled-elt="find button" hx-confirm="确认将缺少的字幕补到以下视频所在目录？&#10;{{.Location}}&#10;将重新核对，不会覆盖同名文件。" method="post"><input type="hidden" name="key" value="{{.RepairKey}}"><button class="compact" name="op" value="repair">补传字幕</button></form>{{end}}</div>
 {{else}}<p>当前没有匹配的核对结果。核对结果在插件重启后清空。</p>{{end}}
 {{if gt .Pages 1}}<div class="pager">{{if .Prev}}<a href="{{$route}}?page={{.Prev}}&amp;filter={{.Filter}}">上一页</a>{{end}} {{.Page}} / {{.Pages}} {{if le .Next .Pages}}<a href="{{$route}}?page={{.Next}}&amp;filter={{.Filter}}">下一页</a>{{end}}</div>{{end}}
 {{end}}

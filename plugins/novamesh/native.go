@@ -194,8 +194,28 @@ func (s sdkCatalog) episodeDetails(parent context.Context, batch []sdk.CatalogIt
 // Verify a candidate against the live host before preview, submission and
 // execution. For a missing episode, the series must already be present.
 func (s sdkCatalog) checkTitle(ctx context.Context, ids []string, id string, present bool) error {
+	r, err := s.matchTitle(ctx, ids, id)
+	if err != nil {
+		return err
+	}
+	switch r.Status {
+	case "unmatched":
+		if !present {
+			return nil
+		}
+	case "matched":
+		if present && strings.HasPrefix(id, "tv/") {
+			return nil
+		}
+	default:
+		return errMatchConflict
+	}
+	return errors.New("本机片库已变化，请刷新片单后重新核对")
+}
+
+func (s sdkCatalog) matchTitle(ctx context.Context, ids []string, id string) (sdk.ExternalMatchResult, error) {
 	if len(ids) == 0 || !validID.MatchString(id) {
-		return errNativeScope
+		return sdk.ExternalMatchResult{}, errNativeScope
 	}
 	kind, tmdb, _ := strings.Cut(id, "/")
 	typ := "Movie"
@@ -205,23 +225,11 @@ func (s sdkCatalog) checkTitle(ctx context.Context, ids []string, id string, pre
 	q := sdk.ExternalMatchQuery{Key: id, Type: typ, TMDB: tmdb, LibraryIDs: ids}
 	out, err := s.host.MatchExternalItems(ctx, []sdk.ExternalMatchQuery{q})
 	if err != nil || out == nil || len(out.Results) != 1 || out.Results[0].Key != id {
-		return errors.New("无法通过宿主核对本机片库，已停止接收")
+		return sdk.ExternalMatchResult{}, errors.New("无法通过宿主核对本机片库，已停止接收")
 	}
 	r := out.Results[0]
-	switch r.Status {
-	case "unmatched":
-		if !present {
-			return nil
-		}
-	case "matched":
-		if r.Match != nil && (!slices.Contains(ids, r.Match.LibraryID) || r.Match.Type != typ) {
-			return errNativeScope
-		}
-		if present && kind == "tv" {
-			return nil
-		}
-	default:
-		return errMatchConflict
+	if r.Status == "matched" && r.Match != nil && (!slices.Contains(ids, r.Match.LibraryID) || r.Match.Type != typ) {
+		return sdk.ExternalMatchResult{}, errNativeScope
 	}
-	return errors.New("本机片库已变化，请刷新片单后重新核对")
+	return r, nil
 }

@@ -263,7 +263,7 @@ func TestAuditAndRepairSubtitles(t *testing.T) {
 	}
 	audit := func() subtitleEntry {
 		t.Helper()
-		if err := b.startAudit(); err != nil {
+		if err := b.startAudit(Mapping{}); err != nil {
 			t.Fatal(err)
 		}
 		b.workers.Wait()
@@ -291,12 +291,12 @@ func TestAuditAndRepairSubtitles(t *testing.T) {
 		t.Fatalf("audit view %d", rr.Code)
 	}
 	src.tree[dir][1].Size++
-	if got := b.repairSubtitle(t.Context(), e.Key); !strings.Contains(got, "已变化") || dst.calls != 0 || src.reads != 0 {
+	if got := b.repairSubtitle(t.Context(), e.RepairKey()); !strings.Contains(got, "已变化") || dst.calls != 0 || src.reads != 0 {
 		t.Fatal(got)
 	}
 	src.tree[dir][1].Size--
 	e = audit()
-	if got := b.repairSubtitle(t.Context(), e.Key); got != "已补 1 个字幕" || src.reads != 2 || dst.calls != 1 || dst.uploads != 1 {
+	if got := b.repairSubtitle(t.Context(), e.RepairKey()); got != "已补 1 个字幕" || src.reads != 2 || dst.calls != 1 || dst.uploads != 1 {
 		t.Fatal(got, src.reads, dst.calls, dst.uploads)
 	}
 	if got := b.tasks.list[e.Job].Works[0].Files[0].Subtitles; got != "已补 1 个字幕" {
@@ -316,7 +316,7 @@ func TestAuditAndRepairSubtitles(t *testing.T) {
 	e = audit()
 	grant.ShareSubtitles = false
 	save(a, "bob", grant)
-	if got := b.repairSubtitle(t.Context(), e.Key); !strings.Contains(got, "未开放") || dst.calls != 1 {
+	if got := b.repairSubtitle(t.Context(), e.RepairKey()); !strings.Contains(got, "未开放") || dst.calls != 1 {
 		t.Fatal(got)
 	}
 	grant.ShareSubtitles = true

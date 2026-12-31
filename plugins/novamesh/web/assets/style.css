@@ -577,6 +577,11 @@ dialog{width:min(92vw,600px);color:var(--ink);background:var(--panel);border:1px
 .watch-row{padding-block:12px;border-bottom:1px solid var(--line)}
 .watch-row>div{flex:1 1 180px}
 .watch-row a,.work-tools a{color:var(--accent)}
+.audit-start{display:grid;gap:8px;max-width:680px;margin:18px 0;grid-template-columns:minmax(0,1fr)}
+.audit-start summary{color:var(--sub);font-size:13px;margin:0}
+.audit-start details label{margin-top:8px}
+.audit-start>.primary{justify-self:start;margin-top:4px}
+#audit .audit-path{color:var(--ink)}
 #audit .task-overview strong{grid-column:1/-1}
 #audit .watch-row>div{min-width:0;overflow-wrap:anywhere}
 #audit .watch-row small{display:block;margin-top:4px}

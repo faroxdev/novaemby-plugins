@@ -17,7 +17,13 @@ type subtitleEntry struct {
 	Work, File                  int
 	subtitleResult
 }
+
+// A confirmation from an older browser tab must not select a new
+// destination or a changed set of tracks for the same historical job.
+func (e subtitleEntry) RepairKey() string { return fingerprint([]string{e.Key, e.seal}) }
+
 type subtitleAudit struct {
+	search             subtitleSearch
 	mu                 sync.Mutex
 	rows               []subtitleEntry
 	cancel             context.CancelFunc
@@ -26,6 +32,7 @@ type subtitleAudit struct {
 }
 type auditView struct {
 	Shell
+	Mapping
 	Rows                                                  []subtitleEntry
 	Running                                               bool
 	Done, Total, Missing, Issues, Page, Prev, Next, Pages int
@@ -35,6 +42,7 @@ type auditView struct {
 func (a *subtitleAudit) clear() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.search = subtitleSearch{}
 	if a.cancel != nil {
 		a.discard = true
 		a.cancel()
@@ -63,7 +71,13 @@ func auditKey(job string, w Work, f TaskFile) string {
 
 // No automatic writes from history. The UI must explicitly ask to repair a
 // specific missing track set and we re-read the live source and destination.
-func (n *node) startAudit() error {
+func (n *node) startAudit(mapping Mapping) error {
+	if (mapping.To != "" && !browseDir(mapping.To)) || (mapping.From != "" && (mapping.To == "" || !browseDir(mapping.From))) {
+		return errors.New("请填写有效的绝对目录，并选择对应的 CD2 整理目录")
+	}
+	n.mu.RLock()
+	search := subtitleSearch{Mapping: mapping, receiver: n.receiverVersion, catalog: n.binding(localSource)}
+	n.mu.RUnlock()
 	a := &n.audit
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -74,6 +88,7 @@ func (n *node) startAudit() error {
 	jobs := n.tasks.snapshot()
 	n.tasks.mu.Unlock()
 	sortJobs(jobs)
+	a.search = search
 	a.rows = nil
 	a.done = 0
 	seen := map[string]bool{}
@@ -121,7 +136,7 @@ func (n *node) startAudit() error {
 			w, f, ok := n.auditItem(entry)
 			res := subIssue("任务记录已变化")
 			if ok {
-				res = n.syncSubtitles(ctx, w, f, false)
+				res = n.syncSubtitleSet(ctx, w, f, false, "", &search)
 			}
 			if ctx.Err() != nil {
 				return
@@ -147,12 +162,13 @@ func (n *node) startAudit() error {
 func (n *node) repairSubtitle(ctx context.Context, key string) string {
 	a := &n.audit
 	a.mu.Lock()
-	idx := slices.IndexFunc(a.rows, func(e subtitleEntry) bool { return e.Key == key && e.Missing > 0 })
+	idx := slices.IndexFunc(a.rows, func(e subtitleEntry) bool { return e.Missing > 0 && e.RepairKey() == key })
 	if a.cancel != nil || a.repairing || idx < 0 {
 		a.mu.Unlock()
 		return "请先完成核对，并选择缺字幕的视频"
 	}
 	entry := a.rows[idx]
+	search := a.search
 	a.repairing = true
 	a.mu.Unlock()
 	defer func() { a.mu.Lock(); a.repairing = false; a.mu.Unlock() }()
@@ -164,14 +180,14 @@ func (n *node) repairSubtitle(ctx context.Context, key string) string {
 	if !ok {
 		return "原任务已变化，请重新核对"
 	}
-	result := n.syncSubtitleSet(ctx, w, f, true, entry.seal)
+	result := n.syncSubtitleSet(ctx, w, f, true, entry.seal, &search)
 	if !result.Issue {
 		// Keep the original receipt timestamp. A subtitle write is not a new video transfer.
 		n.tasks.mu.Lock()
 		j := n.tasks.list[entry.Job]
 		if !j.Active() && len(j.Works) > entry.Work {
 			current := j.Works[entry.Work]
-			if len(current.Files) > entry.File && auditKey(j.Key, current, current.Files[entry.File]) == key {
+			if len(current.Files) > entry.File && auditKey(j.Key, current, current.Files[entry.File]) == entry.Key {
 				j = cloneJob(j)
 				j.Works[entry.Work].Files[entry.File].Subtitles = result.Status
 				if err := n.tasks.persist(j); err != nil {
@@ -183,7 +199,7 @@ func (n *node) repairSubtitle(ctx context.Context, key string) string {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.cancel == nil && idx < len(a.rows) && a.rows[idx].Key == key {
+	if a.cancel == nil && idx < len(a.rows) && a.rows[idx].Key == entry.Key {
 		a.rows[idx].subtitleResult = result
 	}
 	return result.Status
@@ -194,7 +210,7 @@ func (n *node) auditSubtitles(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
 		switch r.PostFormValue("op") {
 		case "start":
-			if e := n.startAudit(); e != nil {
+			if e := n.startAudit(Mapping{From: strings.TrimSpace(r.PostFormValue("from")), To: strings.TrimSpace(r.PostFormValue("to"))}); e != nil {
 				v.Message = e.Error()
 			}
 		case "stop":
@@ -211,6 +227,7 @@ func (n *node) auditSubtitles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.Lock()
+	v.Mapping = a.search.Mapping
 	v.Done, v.Total, v.Running = a.done, len(a.rows), a.cancel != nil
 	for _, e := range a.rows[:a.done] {
 		v.Missing += e.Missing

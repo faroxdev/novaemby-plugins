@@ -137,11 +137,21 @@ func fetchSubtitles(ctx context.Context, p *Peer, q subtitleRequest) ([]byte, er
 }
 
 type subtitleResult struct {
-	Status  string
-	Names   []string
-	seal    string
-	Missing int
-	Issue   bool
+	Location string
+	Status   string
+	Names    []string
+	seal     string
+	Missing  int
+	Issue    bool
+}
+
+func hasLocalSubtitle(files map[string]Video, target string, track Video, formats string) bool {
+	for _, file := range files {
+		if file.Size == track.Size && file.SHA1 == track.SHA1 && strings.EqualFold(path.Ext(file.Name), path.Ext(track.Name)) && subtitleTarget(target, target, file.Name, formats) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func subIssue(msg string) subtitleResult { return subtitleResult{Status: msg, Issue: true} }
@@ -149,9 +159,9 @@ func subIssue(msg string) subtitleResult { return subtitleResult{Status: msg, Is
 // The local job selects both the peer and the video. Never accept a peer's
 // destination path or write a track when the original video cannot be verified.
 func (n *node) syncSubtitles(ctx context.Context, work Work, f TaskFile, write bool) subtitleResult {
-	return n.syncSubtitleSet(ctx, work, f, write, "")
+	return n.syncSubtitleSet(ctx, work, f, write, "", nil)
 }
-func (n *node) syncSubtitleSet(ctx context.Context, work Work, f TaskFile, write bool, expected string) subtitleResult {
+func (n *node) syncSubtitleSet(ctx context.Context, work Work, f TaskFile, write bool, expected string, search *subtitleSearch) (result subtitleResult) {
 	name := f.Peer
 	if name == "" {
 		name = work.Peer
@@ -161,12 +171,26 @@ func (n *node) syncSubtitleSet(ctx context.Context, work Work, f TaskFile, write
 	d := n.receiver
 	version := n.receiverVersion
 	formats := n.cfg.prefs.Subtitles()
+	videos := n.cfg.prefs.Videos()
+	original := n.cfg.Destinations[work.Label] == work.Dir
 	enabled := n.cfg.policy(name).ReceiveSubtitles
 	n.mu.RUnlock()
 	valid := func() bool {
 		n.mu.RLock()
 		defer n.mu.RUnlock()
-		return p != nil && p.URL != "" && p == n.cfg.Peers[name] && version == n.receiverVersion && n.cfg.policy(name).ReceiveSubtitles && n.cfg.prefs.Subtitles() == formats && n.cfg.Destinations[work.Label] == work.Dir
+		if search != nil && (search.receiver != n.receiverVersion || search.catalog != n.binding(localSource)) {
+			return false
+		}
+		if p == nil || p.URL == "" || p != n.cfg.Peers[name] || version != n.receiverVersion || !n.cfg.policy(name).ReceiveSubtitles {
+			return false
+		}
+		if n.cfg.prefs.Subtitles() != formats || n.cfg.prefs.Videos() != videos {
+			return false
+		}
+		if original {
+			return n.cfg.Destinations[work.Label] == work.Dir
+		}
+		return search != nil && search.To != ""
 	}
 	if p == nil || p.URL == "" || f.Pairing != "" && f.Pairing != policyID(name, p) {
 		return subIssue("原好友配对已变化")
@@ -189,29 +213,14 @@ func (n *node) syncSubtitleSet(ctx context.Context, work Work, f TaskFile, write
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	entries, err := d.List(ctx, work.Dir)
+	location, err := n.locateSubtitleVideo(ctx, d, work, f, target, videos, original, search)
 	if err != nil {
-		return subIssue("原接收目录不可用")
+		return subIssue(err.Error())
 	}
-	existing := map[string]Video{}
-	found := false
-	for _, e := range entries {
-		if e == nil {
-			continue
-		}
-		v := Video{e.Name, e.Size, strings.ToUpper(e.Hashes[2])}
-		k := foldedName(e.Name)
-		if _, seen := existing[k]; seen || e.Forbidden || e.Directory || e.FileType != 1 || e.Full != "" && e.Full != path.Join(work.Dir, e.Name) {
-			existing[k] = Video{}
-		} else {
-			existing[k] = v
-		}
-		if e.Name == target && v.Size == f.Size && v.SHA1 == f.SHA1 {
-			found = true
-		}
-	}
-	if !found || existing[foldedName(target)].Name != target {
-		return subIssue("原视频已移动或大小、SHA1 不符")
+	dir, existing := location.dir, location.files
+	target = location.name
+	if search != nil {
+		defer func() { result.Location = path.Join(dir, target) }()
 	}
 	q := subtitleRequest{ID: work.ID, File: f.Video}
 	if !valid() {
@@ -251,6 +260,11 @@ func (n *node) syncSubtitleSet(ctx context.Context, work Work, f TaskFile, write
 			}
 			continue
 		}
+		// An organizer can normalize .zh-CN.srt to .srt. The subtitle
+		// must still be attached to this video and have identical bytes.
+		if search != nil && hasLocalSubtitle(existing, target, t, formats) {
+			continue
+		}
 		total += t.Size
 		missing = append(missing, item{t, dest})
 	}
@@ -260,9 +274,9 @@ func (n *node) syncSubtitleSet(ctx context.Context, work Work, f TaskFile, write
 	if len(missing) == 0 {
 		return subtitleResult{Status: fmt.Sprintf("字幕已齐 · %d 个", len(seen))}
 	}
-	seal := fingerprint([]any{policyID(name, p), version, work.Dir, target, missing})
+	seal := fingerprint([]any{policyID(name, p), version, search, dir, target, f.Video, missing})
 	if expected != "" && expected != seal {
-		return subIssue("待补字幕、来源或接收设置已变化，请重新核对")
+		return subIssue("视频位置、待补字幕或授权已变化，请重新核对")
 	}
 	if !write {
 		var names []string
@@ -291,26 +305,23 @@ func (n *node) syncSubtitleSet(ctx context.Context, work Work, f TaskFile, write
 		if fmt.Sprintf("%X", sha1.Sum(data)) != m.Src.SHA1 {
 			return subIssue("字幕 SHA1 不符，未写入")
 		}
-		fresh, e := d.List(ctx, work.Dir)
+		fresh, e := d.List(ctx, dir)
 		if e != nil {
 			return subIssue("无法重新核对接收目录")
 		}
-		present := false
-		for _, entry := range fresh {
-			if entry == nil {
-				continue
-			}
-			if strings.EqualFold(entry.Name, m.Dest) {
-				return subIssue("目标已有同名项，已跳过")
-			}
-			if entry.Name == target && entry.FileType == 1 && (entry.Full == "" || entry.Full == path.Join(work.Dir, target)) && !entry.Directory && !entry.Forbidden && entry.Size == f.Size && strings.EqualFold(entry.Hashes[2], f.SHA1) {
-				present = true
-			}
+		files := subtitleFiles(dir, fresh)
+		if _, taken := files[foldedName(m.Dest)]; taken {
+			return subIssue("目标已有同名项，已跳过")
 		}
+		if search != nil && hasLocalSubtitle(files, target, m.Src, formats) {
+			return subIssue("目标已有相同字幕，请重新核对")
+		}
+		video := files[foldedName(target)]
+		present := video.Name == target && video.Size == f.Size && video.SHA1 == f.SHA1
 		if !valid() || !present || ctx.Err() != nil {
 			return subIssue("授权或原视频已变化")
 		}
-		if writer.upload(ctx, path.Join(work.Dir, m.Dest), m.Src, nil, data) != nil || checkTarget(ctx, d, work.Dir, m.Dest, m.Src) != nil {
+		if writer.upload(ctx, path.Join(dir, m.Dest), m.Src, nil, data) != nil || checkTarget(ctx, d, dir, m.Dest, m.Src) != nil {
 			return subIssue("字幕写入未确认，请核对接收目录")
 		}
 	}
