@@ -64,6 +64,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	pol := n.cfg.policy(name)
 	access := n.cfg.access(pol)
 	version := n.receiverVersion
+	indexing := n.refreshCancel != nil && n.progress.Stage != "同步好友" && len(access.libraries) > 0
 	bad := n.status[n.cfg.Name] != ""
 	configured := n.cfg.catalogReady()
 	n.mu.RUnlock()
@@ -105,12 +106,15 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		if pol.Episodes {
 			episodes = own.episodeVersion
 		}
+		// New grants can start a long file pass over a previously complete
+		// catalog. Invalidate old ETags on both edges of that pass.
+		own.Updating = own.Updating || indexing
 		own.Posters = pol.Posters
 		own.Offers = map[string]bool{}
 		own.Quality = map[string]string{}
 		if d != nil && len(access.libraries) > 0 {
-			for id, files := range own.files {
-				if own.Titles[id].ID == id && access.offers(files) {
+			for id, dirs := range own.fileDirs {
+				if own.Titles[id].ID == id && access.offers(dirs) {
 					own.Offers[id] = true
 				}
 			}
@@ -138,7 +142,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.URL.Query().Get("id")
 	share, manual := pol.Shares[id]
-	if _, exists := own.Titles[id]; !exists || d == nil || !manual && !access.offers(own.files[id]) {
+	if _, exists := own.Titles[id]; !exists || d == nil || !manual && !access.offers(own.fileDirs[id]) {
 		http.NotFound(w, r)
 		return
 	}
@@ -147,7 +151,11 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	if manual {
 		files, err = manifest(r.Context(), d, share.Dirs)
 	} else {
-		files, err = access.manifest(r.Context(), d, own.files[id])
+		var paths []mediaFile
+		paths, err = n.catalog.titleFiles(r.Context(), own.Updated, id, access)
+		if err == nil {
+			files, err = access.manifest(r.Context(), d, paths)
+		}
 	}
 	ordered(files)
 	if err != nil || share.Digest != "" && share.Digest != fingerprint(files) {
@@ -385,6 +393,11 @@ func (n *node) peerSync(w http.ResponseWriter, r *http.Request) {
 	}
 	n.fetchPeer(r.Context(), name, p)
 	n.updateChanges()
+	if r.URL.Query().Get("board") == "1" {
+		w.Header().Set("HX-Trigger", "catalogChanged")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	n.mu.RLock()
 	msg := n.status[name]
 	n.mu.RUnlock()

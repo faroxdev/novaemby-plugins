@@ -16,26 +16,6 @@ type mediaFile struct {
 	LibraryID, Path string
 }
 
-func (l *Library) addFiles(id string, item catalogItem) {
-	if !item.IndexFiles || item.LibraryID == "" {
-		return
-	}
-	add := func(name string) {
-		name = strings.ReplaceAll(name, "\\", "/")
-		if !browseDir(name) || (!videoExt.MatchString(name) && !strings.EqualFold(path.Ext(name), ".strm")) {
-			return
-		}
-		f := mediaFile{item.LibraryID, name}
-		if !slices.Contains(l.files[id], f) {
-			l.files[id] = append(l.files[id], f)
-		}
-	}
-	add(item.Path)
-	for _, v := range item.Versions {
-		add(v)
-	}
-}
-
 // Changes to the source server, allowed roots or mappings suspend existing
 // grants. A profile loaded before the drive is initialized stays usable.
 func (c *Config) fileScope() string {
@@ -87,7 +67,10 @@ func (n *node) saveFriendPolicy(name string, f url.Values) error {
 	if err := c.setPolicy(name, p); err != nil {
 		return err
 	}
-	if slices.ContainsFunc(selected, func(id string) bool { return !slices.Contains(prev, id) }) {
+	added := slices.ContainsFunc(selected, func(id string) bool { return !slices.Contains(prev, id) })
+	// A crash can leave the grant saved but its scan unfinished. Saving
+	// the same selection should repair that index, even in manual mode.
+	if added || n.refreshCancel == nil && n.needsFileScan(selected) {
 		// Start an inventory pass for new libraries without discarding the last
 		// complete title snapshot. An older in-flight scan cannot replace this one.
 		if n.refreshCancel != nil {
@@ -109,37 +92,82 @@ func (c *Config) access(p Policy) fileAccess {
 	return fileAccess{c.prefs, c.activeFileLibraries(p)}
 }
 
-func (a fileAccess) directory(f mediaFile) string {
-	if !slices.Contains(a.libraries, f.LibraryID) || !slices.Contains(a.profile.LibraryIDs, f.LibraryID) {
-		return ""
+func (n *node) needsFileScan(libraries []string) bool {
+	if len(libraries) == 0 {
+		return false
 	}
-	return mapDir(a.profile, path.Dir(f.Path))
+	if n.own.episodeError != "" || n.status[n.cfg.Name] != "" {
+		return true
+	}
+	missing := make(map[string]bool, len(libraries))
+	for _, id := range libraries {
+		missing[id] = true
+	}
+	for _, dirs := range n.own.fileDirs {
+		for _, d := range dirs {
+			delete(missing, d.library)
+		}
+		if len(missing) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (f mediaFile) location() mediaDir {
+	return mediaDir{f.LibraryID, path.Dir(f.Path), strings.EqualFold(path.Ext(f.Path), ".strm")}
+}
+
+func (a fileAccess) implicitSTRM(d mediaDir) bool {
+	if !d.strm || len(a.profile.Roots) == 0 {
+		return false
+	}
+	for _, rule := range a.profile.Rules {
+		if rule.From == d.dir || strings.HasPrefix(d.dir, rule.From+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+func (a fileAccess) candidate(d mediaDir) bool {
+	return slices.Contains(a.libraries, d.library) && slices.Contains(a.profile.LibraryIDs, d.library) &&
+		(mapDir(a.profile, d.dir) != "" || a.implicitSTRM(d))
 }
 
 // Catalog and dashboard checks never list a drive or open STRM files.
-func (a fileAccess) offers(files []mediaFile) bool {
-	return len(a.libraries) > 0 && slices.ContainsFunc(files, func(f mediaFile) bool { return a.directory(f) != "" })
+func (a fileAccess) offers(dirs []mediaDir) bool {
+	return len(a.libraries) > 0 && slices.ContainsFunc(dirs, a.candidate)
 }
 
-// Resolve only the exact STRM belonging to the catalog entry. Never fetch its
-// URL or guess from other files that happen to be in the same folder.
-func (a fileAccess) filename(f mediaFile, dir string) string {
-	if videoExt.MatchString(f.Path) {
-		return path.Base(f.Path)
+// Open only the catalog's exact local STRM. An explicit mapping always wins.
+// Without one, accept only the complete target path inside a shared CD2 root.
+// Never request the URL, guess a prefix or search by filename.
+func (a fileAccess) resolve(f mediaFile) (string, string) {
+	loc := f.location()
+	dir := mapDir(a.profile, loc.dir)
+	if !loc.strm {
+		if dir == "" || !videoExt.MatchString(f.Path) {
+			return "", ""
+		}
+		return dir, path.Base(f.Path)
 	}
-	if !strings.EqualFold(path.Ext(f.Path), ".strm") {
-		return ""
-	}
-	root, err := os.OpenRoot(path.Dir(f.Path))
+	root, err := os.OpenRoot(loc.dir)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer root.Close()
 	target := readSTRM(root, path.Base(f.Path))
-	if target == "" || !targetMatches(a.profile, path.Dir(f.Path), target, dir) {
-		return ""
+	if target == "" {
+		return "", ""
 	}
-	return path.Base(target)
+	if dir != "" && targetMatches(a.profile, loc.dir, target, dir) {
+		return dir, path.Base(target)
+	}
+	if a.implicitSTRM(loc) && under(a.profile.Roots, path.Dir(target)) {
+		return path.Dir(target), path.Base(target)
+	}
+	return "", ""
 }
 
 var librarySlots = make(chan struct{}, 4)
@@ -157,15 +185,14 @@ func (a fileAccess) manifest(ctx context.Context, d DirectoryReader, files []med
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		dir := a.directory(f)
-		if dir == "" {
+		if !a.candidate(f.location()) {
 			continue
 		}
 		count++
 		if count > 500 {
 			return nil, invalid
 		}
-		name := a.filename(f, dir)
+		dir, name := a.resolve(f)
 		if name == "" {
 			continue
 		}

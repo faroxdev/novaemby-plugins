@@ -152,7 +152,7 @@ func (n *node) syncView() SyncView {
 			continue
 		}
 		if b.Updating {
-			v.Waiting = append(v.Waiting, name+" 正在同步季集编号")
+			v.Waiting = append(v.Waiting, name+" 正在更新片单或文件索引")
 		} else if len(b.Titles) == 0 {
 			label := name + " 正在同步片单"
 			if n.status[name] == peerUnconfigured.Error() {

@@ -222,9 +222,9 @@ func (n *node) acceptPair(w http.ResponseWriter, r *http.Request) {
 }
 
 type peerInfo struct {
-	PolicyKey           string
-	LibraryIDs          []string
-	CanGrant, Suspended bool
+	PolicyKey, FileStatus string
+	LibraryIDs            []string
+	CanGrant, Suspended   bool
 	Policy
 	Name, Status       string
 	Dirs               map[string]string
@@ -257,6 +257,16 @@ func (n *node) showFriends(w http.ResponseWriter, msg string, full bool) {
 		inf.LibraryIDs = n.cfg.prefs.LibraryIDs
 		inf.CanGrant = n.source != nil && len(n.cfg.prefs.Roots) > 0 && n.cfg.catalogReady()
 		inf.Suspended = len(inf.FileLibraries) > 0 && (!inf.CanGrant || len(n.cfg.activeFileLibraries(inf.Policy)) == 0)
+		if len(inf.FileLibraries) > 0 && !inf.Suspended {
+			switch {
+			case n.refreshCancel != nil:
+				inf.FileStatus = "正在建立文件索引，完成后请对方点击「同步好友授权」。"
+			case n.needsFileScan(inf.FileLibraries):
+				inf.FileStatus = "部分库缺少文件索引。请检查选库和目录，重新保存授权以刷新索引。"
+			default:
+				inf.FileStatus = "文件索引已就绪，请对方在「本机待补」点击「同步好友授权」。"
+			}
+		}
 		if msg := n.status[name]; msg != "" {
 			inf.Status = msg
 		} else if b, ok := n.peers[name]; ok {

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -150,7 +151,9 @@ func (n *node) setupSummary() string {
 			state += "可在 /novamesh/ 查看本机与好友的片库差异。"
 		}
 	}
-	if c.prefs.IndexEpisodes && n.own.episodeError != "" {
+	if n.own.episodeError == legacyIndexTooLarge {
+		state += legacyIndexTooLarge
+	} else if c.prefs.IndexEpisodes && n.own.episodeError != "" {
 		state += "单集记录不完整，请在「设置 → 媒体库」查看同步提示。"
 	}
 	switch {
@@ -352,6 +355,18 @@ func (a *meshApp) plugin() *sdk.Plugin {
 	}
 	return &sdk.Plugin{OnInit: a.init, OnConfigure: a.configure, OnShutdown: a.shutdown, OnEvent: a.changed, Routes: routes, Tasks: map[string]sdk.TaskFunc{"CatalogSync": a.syncTask, "SetupGuide": a.guideTask}}
 }
+
+// The host terminates a plugin at 256 MiB RSS. Leave room outside the
+// Go heap for SQLite, the executable and temporary SDK message buffers.
+// Respect a lower memory budget supplied by the host.
+func limitMemory() {
+	const budget = 144 << 20
+	if debug.SetMemoryLimit(-1) > budget {
+		debug.SetMemoryLimit(budget)
+	}
+}
+
 func main() {
+	limitMemory()
 	sdk.Run(new(meshApp).plugin())
 }

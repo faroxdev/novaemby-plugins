@@ -64,6 +64,7 @@
 {{if $info.CanShare}}
 <fieldset class="file-grants">
 <legend>按媒体库授权文件</legend>
+{{if $info.FileStatus}}<p class="notice">{{$info.FileStatus}}</p>{{end}}
 {{if $info.Suspended}}<p class="notice">分享连接或目录已变化。请核对设置，重新勾选并保存。</p>{{end}}
 {{if $info.CanGrant}}
 <small>允许 {{$name}} 获取所选库中现有和以后同步的视频文件名、大小和 SHA1，可用于秒传。文件名可能包含季集号。取消勾选并保存即可撤销整库授权，单独授权仍保留。</small>

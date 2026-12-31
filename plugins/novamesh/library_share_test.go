@@ -154,8 +154,12 @@ func TestLibraryFileSharing(t *testing.T) {
 		t.Fatal("lost persisted grant", err)
 	}
 	snapshot, err := n.catalog.read(localSource)
-	if err != nil || len(snapshot.files["movie/11"]) != 2 || len(snapshot.files["movie/22"]) != 0 || len(snapshot.files["tv/33"]) != 1 || len(snapshot.Episodes) != 0 {
-		t.Fatal("file index", err, snapshot.files)
+	if err != nil || len(snapshot.fileDirs["movie/11"]) != 1 || len(snapshot.fileDirs["movie/22"]) != 0 || len(snapshot.fileDirs["tv/33"]) != 1 || len(snapshot.Episodes) != 0 {
+		t.Fatal("file index", err, snapshot.fileDirs)
+	}
+	paths, err := n.catalog.titleFiles(t.Context(), snapshot.Updated, "movie/11", n.cfg.access(n.cfg.policy("bob")))
+	if err != nil || len(paths) != 2 {
+		t.Fatal("lost movie variants", paths, err)
 	}
 	next := get("bob", cat, 200)
 	var lib Library
@@ -317,7 +321,12 @@ func TestLibraryCredentialBoundary(t *testing.T) {
 	if err := a.applyDriveConfig(sdk.Config{"cd2URL": server.URL, "cd2ReadKey": read, "cd2WriteKey": write}, false); err != nil {
 		t.Fatal(err)
 	}
-	n.own.files["movie/11"] = []mediaFile{{"films", "/115/media/a.mkv"}, {"private", "/115/media/b.mp4"}}
+	for _, f := range []mediaFile{{"films", "/115/media/a.mkv"}, {"private", "/115/media/b.mp4"}} {
+		n.own.rememberDir("movie/11", f.LibraryID, f.Path)
+		if _, err := n.catalog.db.Exec("INSERT INTO local_file_paths VALUES(?,?,?,?)", localSource, "movie/11", f.LibraryID, f.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, id := range map[string]string{"bob": "films", "carol": "private"} {
 		if err := n.cfg.setPolicy(name, Policy{FileLibraries: []string{id}, FileScope: n.cfg.fileScope()}); err != nil {
 			t.Fatal(err)

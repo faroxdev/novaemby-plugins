@@ -82,7 +82,10 @@ func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
 						return errNativeScope
 					}
 					x.SeriesID = d.SeriesID
-					x.Path = d.Path
+					// Some hosts only populate the path in the paged summary.
+					if d.Path != "" {
+						x.Path = d.Path
+					}
 					if d.SeasonNumber != nil {
 						x.Season = *d.SeasonNumber
 					}

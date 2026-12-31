@@ -54,7 +54,7 @@
 <hr><div class="summary"><h2>分享目录</h2><small>可选 · 向好友提供文件</small></div><p>选择允许 NovaMesh 查找文件的 CD2 文件夹。可选 / 作为密钥可见的根目录，范围包括该密钥可读的全部子目录。好友无法浏览目录，只能获取已授权的文件清单。</p>
 <div id="roots">{{range .Roots}}{{template "rootRow" .}}{{else}}{{template "rootRow" ""}}{{end}}</div><button type="button" class="quiet" data-add="roots">＋ 添加分享目录</button>
 <hr><h2>NovaEmby 与 CD2 的目录对应关系</h2>
-<p>路径相同时留空。路径不同时，先保存分享目录，再点「查找对应目录」。若密钥根目录已是 /115/media，可把宿主的媒体目录直接映射到 /。更换只读密钥、分享范围或映射后，请在好友页重新核对整库授权。</p>
+<p>使用 STRM 不需要挂载 CD2 原片。插件能读取本地 STRM，且其中的视频路径与密钥可见路径一致时，可留空。路径不同时，先保存分享目录，再点「查找对应目录」。若密钥将 /115/media 显示为 /，可把本地 STRM 根目录对应到 /。更换只读密钥、分享范围或映射后，请在好友页重新核对整库授权。</p>
 <div id="rules">{{range .Rules}}{{template "ruleRow" .}}{{else}}{{template "ruleRow"}}{{end}}</div>
 <button type="button" class="quiet" data-add="rules">＋ 添加一组路径</button>
 <button id="lookup-mapping" type="button" hx-post="{{base}}/infer" hx-target="#suggest" hx-swap="innerHTML" hx-request='{"timeout":8000}' hx-disabled-elt="this"><span>查找对应目录</span><span>正在查找对应目录…</span></button>

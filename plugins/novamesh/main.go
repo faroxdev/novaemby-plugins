@@ -144,7 +144,9 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 		if browse == nil {
 			e = errors.New("请先在「设置 → 媒体库」选择参与比对的库")
 		} else {
-			own, e = scanNova(ctx, browse, episodeBrowse, includeEpisodes, func(kind string, done, total int) {
+			stage := &fileStage{db: n.catalog.db}
+			defer stage.close()
+			own, e = scanNova(ctx, stage, browse, episodeBrowse, includeEpisodes, func(kind string, done, total int) {
 				n.mu.Lock()
 				if n.novaVersion == version {
 					n.progress.Stage, n.progress.Done, n.progress.Total = stageLabel(kind), done, total
@@ -195,6 +197,9 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 			}
 		}
 		if e != nil {
+			if n.own.Updating {
+				_ = n.finishInterruptedPass()
+			}
 			n.status[n.cfg.Name] = e.Error()
 		} else {
 			n.own = own
@@ -397,7 +402,7 @@ type boardPeer struct {
 	library      Library
 	shares       map[string]Share
 	access       fileAccess
-	files        map[string][]mediaFile
+	fileDirs     map[string][]mediaDir
 	gaps         map[string][]int
 }
 
@@ -405,14 +410,16 @@ func (p boardPeer) source(id string, missing []int, give bool, pending map[strin
 	src := Source{Name: p.name, Missing: missing, Quality: p.library.Quality[id], Reason: p.reason}
 	if give {
 		_, src.Manual = p.shares[id]
-		src.ByLibrary = p.access.offers(p.files[id])
+		src.ByLibrary = p.access.offers(p.fileDirs[id])
 		src.Shared = src.Manual || src.ByLibrary
 	} else if src.Reason != "请刷新" {
 		switch {
 		case pending[id] != "":
 			src.Reason = "查看任务"
+		case !p.library.Offers[id] && p.library.Updating:
+			src.Reason = "好友正在更新索引"
 		case !p.library.Offers[id]:
-			src.Reason = "未授权"
+			src.Reason = "暂无可预览文件"
 		}
 	}
 	src.Allowed = src.Reason == ""
@@ -490,7 +497,7 @@ func (n *node) page(r *http.Request) Page {
 				pol := n.cfg.policy(name)
 				p.shares = pol.Shares
 				p.access = n.cfg.access(pol)
-				p.files = own.files
+				p.fileDirs = own.fileDirs
 			}
 			switch {
 			case stale(peer) || stale(own) || n.status[n.cfg.Name] != "" || n.status[name] != "":

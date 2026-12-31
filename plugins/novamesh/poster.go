@@ -19,7 +19,8 @@ import (
 
 // Limit concurrent decoding, including slow reads on mounted filesystems.
 // A peer supplies only a catalog ID, never a path, URL or filename.
-var posterSlots = make(chan struct{}, 2)
+// A single 16-bit PNG can take 48 MB of decoded pixels during a scan.
+var posterSlots = make(chan struct{}, 1)
 
 const maxPoster = 6 << 20
 const maxThumbnail = 256 << 10
@@ -88,8 +89,8 @@ func readPoster(root *os.Root, name string) []byte {
 	if opened, err := f.Stat(); err != nil || !os.SameFile(st, opened) {
 		return nil
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxPoster+1))
-	if err != nil || len(b) > maxPoster {
+	b := make([]byte, st.Size())
+	if _, err := io.ReadFull(f, b); err != nil {
 		return nil
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))

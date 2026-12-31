@@ -44,6 +44,7 @@
     {{if not .Pairs}} · 等待同步{{else if or .Query .Type .Filter .Quality}} · 找到 {{count .Total}} 部 <a href="{{base}}/?peer={{.Peer}}{{if .Give}}&amp;view=give{{end}}">清除筛选</a>
     {{else}} · {{if .Give}}好友缺少{{else}}本机缺少{{end}} <span class="metric">{{count .Movies}} 部电影</span> · <span class="metric">{{count .WholeSeries}} 部整剧</span>{{if .HasEpisodes}} · <span class="metric">{{count .Missing}} 部剧缺集</span>{{else}} · 未比对单集{{end}}{{end}}
   </div>
+  {{if and .Peer (not .Give)}}<button type="button" class="compact" hx-post="{{base}}/peer-sync?peer={{.Peer}}&amp;board=1" hx-swap="none" hx-disabled-elt="this"><span class="idle">同步好友授权</span><span class="htmx-indicator">同步中…</span></button>{{end}}
   <time>本机更新于 {{.Updated}}</time>{{if .Rows}}<button type="button" class="quiet compact" id="switch-layout" aria-controls="works">{{if .ListView}}显示海报{{else}}显示列表{{end}}</button>{{end}}{{if .CanBatch}}<button id="batch-preview" class="compact" disabled hx-post="{{base}}/preview" hx-include=".batch:checked, #filters [name=quality]" hx-target="#action" hx-swap="innerHTML show:top" hx-disabled-elt="this">批量预览</button>{{end}}
 </div>
 {{if .Rows}}<div class="catalog{{if .ListView}} list{{end}}" id="works">
@@ -80,7 +81,7 @@
             <input type="hidden" name="peer" value="{{.Name}}"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="quality" value="{{$.Quality}}">
             <button aria-label="预览 {{.Name}} 的 {{$r.Name}}">{{if not $.Peer}}<span>{{.Name}}</span>{{end}}预览文件{{template "icon" "chevron-right"}}</button>
           </form>{{if .Quality}}<small>{{.Quality}}</small>{{end}}
-        {{else}}<div>{{if not $.Peer}}{{.Name}} · {{end}}{{if $r.Conflict}}需核对{{else if eq .Reason "查看任务"}}<a href="{{base}}/tasks">查看任务</a>{{else if eq .Reason "配置接收"}}<a href="{{base}}/settings#storage">配置接收</a>{{else if eq .Reason "未授权"}}好友未授权文件{{else}}{{.Reason}}{{end}}</div>{{end}}
+        {{else}}<div>{{if not $.Peer}}{{.Name}} · {{end}}{{if $r.Conflict}}需核对{{else if eq .Reason "查看任务"}}<a href="{{base}}/tasks">查看任务</a>{{else if eq .Reason "配置接收"}}<a href="{{base}}/settings#storage">配置接收</a>{{else}}{{.Reason}}{{if not $.Peer}} <button class="compact" hx-post="{{base}}/peer-sync?peer={{.Name}}&amp;board=1" hx-swap="none" hx-disabled-elt="this">同步授权</button>{{end}}{{end}}</div>{{end}}
       </div>
     {{end}}</div>
   </article>

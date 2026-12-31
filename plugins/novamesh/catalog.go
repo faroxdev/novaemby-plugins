@@ -24,6 +24,11 @@ const schema = `
  PRAGMA journal_mode=WAL;
  PRAGMA foreign_keys=ON;
  PRAGMA busy_timeout=5000;
+ PRAGMA temp_store=FILE;
+ PRAGMA temp.cache_size=-2048;
+ CREATE TEMP TABLE IF NOT EXISTS pending_files(
+ batch TEXT NOT NULL, title TEXT NOT NULL, library TEXT NOT NULL, path TEXT NOT NULL
+ );
  CREATE TABLE IF NOT EXISTS snapshots(
  source TEXT PRIMARY KEY, binding TEXT NOT NULL, updated INTEGER NOT NULL,
  etag TEXT NOT NULL, syncing INTEGER NOT NULL, skipped INTEGER NOT NULL,
@@ -36,6 +41,11 @@ const schema = `
  CREATE TABLE IF NOT EXISTS local_files(
  source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE,
  files TEXT NOT NULL
+ ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS local_file_paths(
+ source TEXT NOT NULL REFERENCES snapshots(source) ON DELETE CASCADE,
+ title TEXT NOT NULL, library TEXT NOT NULL, path TEXT NOT NULL,
+ PRIMARY KEY(source,title,library,path)
  ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS poster_sources(
  source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE
@@ -104,6 +114,11 @@ func (n *node) openCatalog() error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	if binding := known[localSource]; binding != "" && binding == n.binding(localSource) {
+		if err := n.catalog.migrateFiles(); err != nil {
+			return err
+		}
+	}
 	n.matches = map[string]pairResult{}
 	for src, k := range known {
 		if k == "" || k != n.binding(src) {
@@ -152,13 +167,21 @@ func (c catalogStore) read(src string) (Library, error) {
 	}
 	l.Updated = time.Unix(0, updated)
 	if src == localSource {
-		var files string
-		err := c.db.QueryRow("SELECT files FROM local_files WHERE source=?", src).Scan(&files)
-		if err == nil {
-			if json.Unmarshal([]byte(files), &l.files) != nil {
-				return l, invalid
+		l.fileDirs = map[string][]mediaDir{}
+		files, err := c.db.Query("SELECT title,library,path FROM local_file_paths WHERE source=?", src)
+		if err != nil {
+			return l, err
+		}
+		for files.Next() {
+			var id, library, file string
+			if err = files.Scan(&id, &library, &file); err != nil {
+				files.Close()
+				return l, err
 			}
-		} else if err != sql.ErrNoRows {
+			l.rememberDir(id, library, file)
+		}
+		files.Close()
+		if err = files.Err(); err != nil {
 			return l, err
 		}
 		var ids string
@@ -254,12 +277,11 @@ func writeSource(tx *sql.Tx, src, binding string, l Library) error {
 			return err
 		}
 	}
-	if src == localSource && len(l.files) > 0 {
-		files, err := json.Marshal(l.files)
+	if src == localSource && l.fileBatch != "" {
+		_, err := tx.Exec(`INSERT OR IGNORE INTO local_file_paths
+			SELECT ?,title,library,path FROM pending_files WHERE batch=? AND (?=0 OR title LIKE 'movie/%')`,
+			src, l.fileBatch, l.moviesOnly)
 		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec("INSERT INTO local_files(source,files) VALUES(?,?)", src, string(files)); err != nil {
 			return err
 		}
 	}
@@ -406,7 +428,7 @@ func (n *node) persistOwn(next Library) error {
 	if n.catalog.db != nil && old.titleVersion != "" && old.titleVersion == next.titleVersion &&
 		old.episodeVersion == next.episodeVersion && !old.Updating && maps.Equal(old.itemIDs, next.itemIDs) &&
 		maps.EqualFunc(old.paths, next.paths, slices.Equal[[]string]) &&
-		maps.EqualFunc(old.files, next.files, slices.Equal[[]mediaFile]) {
+		old.episodeError != legacyIndexTooLarge && old.fileHash == next.fileHash && maps.EqualFunc(old.fileDirs, next.fileDirs, slices.Equal[[]mediaDir]) {
 		res, err := n.catalog.db.Exec("UPDATE snapshots SET updated=?, skipped=?, abnormal=?, episode_error=? WHERE source=? AND binding=?", next.Updated.UnixNano(), next.skipped, next.abnormal, next.episodeError, localSource, n.binding(localSource))
 		if err != nil {
 			return err
