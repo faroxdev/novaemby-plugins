@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/novaemby-plugins/tree/main/plugins/novamesh",
       "versions": [
         {
+          "version": "0.3.2",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/novaemby-plugins/releases/download/novamesh-v0.3.2/novamesh-0.3.2.zip",
+          "sha256": "e5c2af39002ca88878b0ffb337ca25e4ac8bec42e3e723355fae0641adad8f7f",
+          "size": 14201922,
+          "changelog": "修复切换「补库」「好友」「任务」「设置」时的整页闪屏，新增白天模式和版本显示。\n\n- 切换主导航或「本机待补」「好友待补」时，保留导航和当前内容，等新页面就绪再替换内容。快速连点时以最后一次选择为准。\n- 在导航底部选择「跟随」「白天」或「夜间」。默认跟随 NovaEmby 的明暗主题，独立打开或读不到宿主主题时跟随系统。手动选择保存在当前浏览器。\n- NovaMesh 名称旁显示当前运行的插件版本。手机上展开菜单即可切换显示模式。",
+          "releasedAt": 1798684749
+        },
+        {
           "version": "0.3.1",
           "protocol": 1,
           "minServerVersion": "0.18.13",
