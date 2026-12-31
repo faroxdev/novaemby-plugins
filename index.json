@@ -5,10 +5,24 @@
     {
       "id": "novamesh",
       "name": "NovaMesh",
-      "description": "与好友对比电影、整剧和单集。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
+      "description": "与好友对比电影、整剧和单集，按媒体库授权文件。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
       "author": "faroxdev",
       "homepage": "https://github.com/faroxdev/NovaMesh",
       "versions": [
+        {
+          "version": "0.3.0",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/NovaMesh/releases/download/novamesh-v0.3.0/novamesh-0.3.0.zip",
+          "sha256": "4894c0cb747a419f735990f5872f3688beda1ce102d0e187aff2d7526845b5a6",
+          "size": 14161307,
+          "changelog": "支持在「好友 → 共享权限与接收目录」一次授权多个媒体库。新增视频同步后自动纳入，接收方仍需预览并确认。已有单独授权继续有效，默认不会开放整库。\n\n- 按媒体库和文件路径匹配清单，避免将混放目录或同一作品在其他库的版本一同分享。\n- CD2 分享范围、映射目标和接收目录支持密钥可见的根目录 `/`，没有子目录也可直接选用。\n- 更改媒体库或权限后，旧页面无法覆盖新权限。更换 CD2 只读密钥或映射后，原整库授权暂停，需重新核对。\n- 更新 Go 和图片处理依赖。CD2 分享、接收密钥的配置方式保持不变。",
+          "releasedAt": 1798682131
+        },
         {
           "version": "0.2.1",
           "protocol": 1,
