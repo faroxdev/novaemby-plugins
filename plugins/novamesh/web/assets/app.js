@@ -644,6 +644,7 @@ document.addEventListener("htmx:beforeSwap", ({detail}) => {
 });
 document.addEventListener("htmx:afterSettle", ({target}) => {
   if (target.id === "board") restoreLayout();
+  if (target.id === "board" || target.id === "workspace") target.querySelectorAll(".cover img").forEach(showCover);
   if (target.id === "jobs") {
     for (const id of expandedJobs) {
       const panel = byID(id);
@@ -655,6 +656,23 @@ document.addEventListener("htmx:afterSettle", ({target}) => {
 document.addEventListener("htmx:afterSwap", ({target}) => {
   if (target.id === "board") restoreLayout();
   if (target.id === "board" || target.id === "jobs") updateBatch();
+  if (target.id === "queue-result") {
+    const notice = target.querySelector("[data-queued]");
+    if (!notice) return;
+    const queued = new Set(notice.dataset.queued.trim().split(" "));
+    for (const id of queued) selected.delete(id);
+    for (const input of document.querySelectorAll("#works .batch")) {
+      if (!queued.has(input.dataset.work)) continue;
+      const sources = input.closest(".sources");
+      if (sources && !sources.querySelector("[data-task-link]")) {
+        const link = notice.querySelector("a").cloneNode(true);
+        link.dataset.taskLink = "";
+        input.form.replaceWith(link);
+      } else input.form.remove();
+    }
+    updateBatch();
+    setTimeout(() => notice.remove(), 5000);
+  }
   if (target.id === "action") updateReview();
 });
 window.addEventListener("pageshow", () => updateBatch());

@@ -354,7 +354,7 @@ dialog{width:min(92vw,600px);color:var(--ink);background:var(--panel);border:1px
 /* Keep the selection controls in the existing results row. */
 .board-heading,.settings-heading{margin-bottom:16px}
 .matches .metric+.metric{margin-left:8px}
-.matches:has(#batch-tools:not([hidden]))>:not(#batch,[role=status]),.matches:has(#batch-tools:not([hidden]))>[role=status]:not(:has(a)),.retry-bar:has(#batch[hidden]),.gap:empty,.peer-list:empty{display:none}
+.matches:has(#batch-tools:not([hidden]))>:not(#batch,.queue-options,[role=status]),.matches:has(#batch-tools:not([hidden]))>[role=status]:not(:has(a)),.retry-bar:has(#batch[hidden]),.gap:empty,.peer-list:empty{display:none}
 #batch:not([hidden]),#batch-tools:not([hidden]),#selected li,.review-controls,.job-work{display:flex;align-items:center;gap:12px}
 #batch{flex-wrap:wrap;min-width:0;position:relative}
 #batch-tools{flex:1}
@@ -479,3 +479,8 @@ dialog{width:min(92vw,600px);color:var(--ink);background:var(--panel);border:1px
  #batch .choice{gap:4px}
  #batch .compact{padding-inline:4px}
 }
+
+.queue-options:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
+#queue-target{max-width:min(70vw,240px)}
+#queue-result:not(:empty){position:fixed;bottom:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;z-index:12}
+#queue-result .notice{box-shadow:0 3px 16px #0002}

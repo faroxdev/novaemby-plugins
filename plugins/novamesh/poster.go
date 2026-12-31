@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,13 +28,9 @@ const maxPoster = 6 << 20
 const maxThumbnail = 256 << 10
 
 func localPoster(ctx context.Context, dirs []string) []byte {
-	dir := ""
-	for _, d := range dirs {
-		if cleanDir(d) && (dir == "" || len(d) < len(dir)) {
-			dir = d
-		}
-	}
-	if dir == "" {
+	dirs = slices.Clone(dirs)
+	slices.SortStableFunc(dirs, func(a, b string) int { return len(a) - len(b) })
+	if len(dirs) == 0 {
 		return nil
 	}
 	select {
@@ -41,6 +39,19 @@ func localPoster(ctx context.Context, dirs []string) []byte {
 		return nil
 	}
 	defer func() { <-posterSlots }()
+	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			break
+		}
+		if cleanDir(dir) {
+			if b := posterInDir(ctx, dir); len(b) > 0 {
+				return b
+			}
+		}
+	}
+	return nil
+}
+func posterInDir(ctx context.Context, dir string) []byte {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil
@@ -57,23 +68,54 @@ func localPoster(ctx context.Context, dirs []string) []byte {
 		return nil
 	}
 	defer folder.Close()
-	entries, err := folder.ReadDir(64)
-	if (err != nil && err != io.EOF) || len(entries) >= 64 {
+	// Never infer a unique filename from a partial directory listing.
+	entries, err := folder.ReadDir(1025)
+	if (err != nil && err != io.EOF) || len(entries) > 1024 {
 		return nil
 	}
-	var name string
-	for _, entry := range entries {
-		if strings.HasSuffix(strings.ToLower(entry.Name()), "-poster.jpg") {
-			if name != "" {
-				return nil
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	names := map[string]string{}
+	var specific, stem string
+	var posters, strms int
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		name := strings.ToLower(e.Name())
+		ext := path.Ext(name)
+		base := strings.TrimSuffix(name, ext)
+		switch ext {
+		case ".strm":
+			stem = base
+			strms++
+		case ".jpg", ".jpeg", ".webp", ".png":
+			names[name] = e.Name()
+			if strings.HasSuffix(base, "-poster") {
+				specific = e.Name()
+				posters++
 			}
-			name = entry.Name()
 		}
 	}
-	if name == "" {
-		return nil
+	candidates := []string{"poster", "folder", "cover", "movie", strings.ToLower(path.Base(dir))}
+	if strms == 1 && stem != "" {
+		candidates = append(candidates, stem+"-poster", stem)
 	}
-	return readPoster(root, name)
+	for _, base := range candidates {
+		for _, ext := range []string{".jpg", ".jpeg", ".webp", ".png"} {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if name := names[base+ext]; name != "" {
+				if b := readPoster(root, name); len(b) > 0 {
+					return b
+				}
+			}
+		}
+	}
+	if posters == 1 && strms <= 1 {
+		return readPoster(root, specific)
+	}
+	return nil
 }
 
 func readPoster(root *os.Root, name string) []byte {
@@ -124,13 +166,13 @@ func sendPoster(w http.ResponseWriter, r *http.Request, b []byte) {
 // Only the admin-facing handler can contact a peer. The peer endpoint
 // always reads the sender's own selected catalog and never forwards requests.
 func (n *node) poster(w http.ResponseWriter, r *http.Request) {
-	id, name := r.URL.Query().Get("id"), r.URL.Query().Get("peer")
+	id, peers := r.URL.Query().Get("id"), r.URL.Query()["peer"]
 	if !validID.MatchString(id) {
 		http.NotFound(w, r)
 		return
 	}
 	n.mu.RLock()
-	own, other, p := n.own, n.peers[name], n.cfg.Peers[name]
+	own := n.own
 	ready := n.cfg.catalogReady()
 	n.mu.RUnlock()
 	if !ready {
@@ -143,11 +185,27 @@ func (n *node) poster(w http.ResponseWriter, r *http.Request) {
 	if own.Titles[id].ID == id {
 		b = localPoster(ctx, own.paths[id])
 	}
-	if len(b) == 0 && p != nil && p.URL != "" && other.Posters && other.Titles[id].ID == id {
+	for _, name := range peers[:min(3, len(peers))] {
+		if len(b) != 0 || ctx.Err() != nil {
+			break
+		}
+		n.mu.RLock()
+		other, p := n.peers[name], n.cfg.Peers[name]
+		allowed := n.cfg.catalogReady() && p != nil && p.URL != "" && other.Posters && other.Titles[id].ID == id
+		n.mu.RUnlock()
+		if !allowed {
+			continue
+		}
 		b = fetchPoster(ctx, p, id)
+		n.mu.RLock()
+		latest := n.peers[name]
+		if p != n.cfg.Peers[name] || !latest.Posters || latest.Titles[id].ID != id {
+			b = nil
+		}
+		n.mu.RUnlock()
 	}
 	n.mu.RLock()
-	valid := n.cfg.catalogReady() && own.Updated == n.own.Updated && p == n.cfg.Peers[name]
+	valid := n.cfg.catalogReady() && own.Updated == n.own.Updated
 	n.mu.RUnlock()
 	if !valid {
 		b = nil

@@ -181,7 +181,7 @@ func TestDifferenceFiltersAndPagination(t *testing.T) {
 	a.peers["bob"] = b.own
 	page := func(query string) Page { return a.page(httptest.NewRequest("GET", "/?"+query, nil)) }
 	p := page("")
-	if p.Total != 33 || p.Multi != 2 || p.Pages != 2 || len(p.Rows) != 30 || p.Rows[0].ID != "movie/23" || !p.Rows[0].Conflict || !p.CanBatch || p.Rows[1].PosterPeer != "carol" {
+	if p.Total != 33 || p.Multi != 2 || p.Pages != 2 || len(p.Rows) != 30 || p.Rows[0].ID != "movie/23" || !p.Rows[0].Conflict || !p.CanBatch || len(p.Rows[1].PosterPeers) == 0 || p.Rows[1].PosterPeers[0] != "carol" {
 		t.Fatal("multi-peer summary")
 	}
 	if p = page("type=movie&filter=ready"); p.Total != 1 || p.Rows[0].ID != "movie/22" || len(p.Rows[0].Sources) != 2 {

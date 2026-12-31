@@ -372,7 +372,7 @@ type Row struct {
 	Sources     []Source
 	LocalPoster bool
 	ItemID      string
-	PosterPeer  string
+	PosterPeers []string
 	Conflict    bool
 	Available   bool
 }
@@ -383,8 +383,9 @@ type Shell struct {
 func (n *node) shell(active string) Shell { return Shell{n.cfg.alias(), active} }
 
 type Page struct {
-	State SyncView
-	Pairs []Comparison
+	Destinations map[string]string
+	State        SyncView
+	Pairs        []Comparison
 	Shell
 	Ready, Configured, HasCatalog, Syncing      bool
 	HasShareDirs, HasDestinations               bool
@@ -434,7 +435,7 @@ func (p boardPeer) source(id string, missing []int, give bool, pending map[strin
 		case !p.library.Offers[id] && p.library.Updating:
 			src.Reason = "好友正在更新索引"
 		case !p.library.Offers[id]:
-			src.Reason = "暂无可预览文件"
+			src.Reason = "暂无可转存文件"
 		}
 	}
 	src.Allowed = src.Reason == ""
@@ -446,6 +447,7 @@ func (n *node) page(r *http.Request) Page {
 	n.mu.RLock()
 	v := Page{Shell: n.shell("补库"), Give: q.Get("view") == "give", Filter: q.Get("filter"), Quality: q.Get("quality"), Configured: n.cfg.catalogReady(), HasCatalog: len(n.own.Titles) > 0, Syncing: n.refreshCancel != nil, Query: q.Get("q"), Type: q.Get("type"), Peer: q.Get("peer"), Updated: "同步中"}
 	v.HasShareDirs = len(n.cfg.prefs.Roots) > 0
+	v.Destinations = n.cfg.Destinations
 	v.HasDestinations = len(n.cfg.Destinations) > 0
 	if !n.cfg.catalogReady() {
 		v.Updated = "尚未配置"
@@ -650,15 +652,15 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			if !ok || !quality(p, x.ID) {
 				continue
 			}
-			if !v.Give && r.PosterPeer == "" && p.library.Posters {
-				r.PosterPeer = p.name
+			if !v.Give && len(r.PosterPeers) < 3 && p.library.Posters {
+				r.PosterPeers = append(r.PosterPeers, p.name)
 			}
 			r.Sources = append(r.Sources, p.source(x.ID, missing, v.Give, pending))
 		}
 		if id := own.itemIDs[x.ID]; hostObjectID.MatchString(id) && own.Titles[x.ID].ID == x.ID {
 			r.ItemID = id
 		}
-		if !r.Conflict && (r.LocalPoster || r.PosterPeer != "" || r.ItemID != "") {
+		if !r.Conflict && (r.LocalPoster || len(r.PosterPeers) > 0 || r.ItemID != "") {
 			artwork++
 		}
 		v.CanBatch = v.CanBatch || (!v.Give && r.Available && !r.Conflict)
@@ -684,6 +686,7 @@ func (n *node) routes() http.Handler {
 	admin.HandleFunc("GET /updates", n.updates)
 	admin.HandleFunc("POST /updates", n.updates)
 	admin.HandleFunc("GET /tasks", n.jobPage)
+	admin.HandleFunc("POST /tasks/delete", n.jobPage)
 	admin.HandleFunc("POST /tasks/cancel", n.jobPage)
 	admin.HandleFunc("POST /peer-sync", n.peerSync)
 	admin.HandleFunc("POST /share/{action}", n.share)
@@ -728,6 +731,7 @@ func (n *node) routes() http.Handler {
 		n.startRefresh()
 		render(w, "dashboard", n.page(r))
 	})
+	admin.HandleFunc("POST /queue", n.transfer)
 	admin.HandleFunc("POST /preview", n.transfer)
 	admin.HandleFunc("POST /receive", n.transfer)
 	mux.Handle("/", n.requireSetup(admin))

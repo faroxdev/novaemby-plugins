@@ -20,11 +20,14 @@ import (
 
 type TaskFile struct {
 	Video
-	State   string
-	Checked time.Time
+	State            string
+	Receipt, Problem string `json:",omitempty"`
+	Checked          time.Time
 }
 type Work struct {
+	Receipt, Problem                   string `json:",omitempty"`
 	ID, Name, Peer, Dir, Label, Digest string
+	QueueScope, Quality                string `json:",omitempty"`
 	Files                              []TaskFile
 }
 type Job struct {
@@ -33,12 +36,58 @@ type Job struct {
 	Works               []Work
 }
 
-func (j Job) Active() bool   { return j.State == "排队中" || j.State == "执行中" }
-func (j Job) CanRetry() bool { return j.State == "已停止" || j.State == "待核对" }
+func (j Job) Active() bool          { return j.State == "排队中" || j.State == "执行中" }
+func (j Job) CanRetry() bool        { return j.State == "已停止" || j.State == "待核对" }
+func (w Work) unresolved() bool     { return w.QueueScope != "" && len(w.Files) == 0 }
+func (w Work) matches(f Video) bool { return w.Quality == "" || quality(f.Name) == w.Quality }
 func (w Work) Remaining() bool {
+	if w.unresolved() {
+		return true
+	}
 	return slices.ContainsFunc(w.Files, func(f TaskFile) bool { return f.State != "已核验" })
 }
 
+func (j Job) Preparing() bool { return slices.ContainsFunc(j.Works, Work.unresolved) }
+func (w *Work) failed(err error) error {
+	w.Problem = err.Error()
+	return fmt.Errorf("《%s》 · %w", w.Name, err)
+}
+func (w Work) Status(parent string) string {
+	if w.Receipt != "" {
+		return w.Receipt
+	}
+	if slices.ContainsFunc(w.Files, func(f TaskFile) bool { return f.State == "未确认" }) {
+		return "待核对"
+	}
+	if w.Problem != "" {
+		return "已中断"
+	}
+	if parent == "已入库" || parent == "已识别作品" {
+		return parent
+	}
+	if len(w.Files) == 0 {
+		if parent == "执行中" {
+			return "核对清单中"
+		}
+		if parent == "排队中" {
+			return parent
+		}
+		return "未读取清单"
+	}
+	for _, f := range w.Files {
+		switch f.State {
+		case "已核验":
+			continue
+		case "未执行":
+			if parent == "执行中" || parent == "排队中" {
+				return "等待执行"
+			}
+		}
+		return f.State
+	}
+	return "待入库"
+}
+func (w Work) Progress() string { return Job{Works: []Work{w}}.Progress() }
 func (j Job) Progress() string {
 	total, done := 0, 0
 	for _, w := range j.Works {
@@ -131,6 +180,9 @@ func markUncertain(j *Job) {
 // Persist first and publish an immutable copy. Only the worker mutates its private job.
 func (s *taskStore) save(j Job) error {
 	j.Updated = time.Now()
+	return s.persist(j)
+}
+func (s *taskStore) persist(j Job) error {
 	raw, e := json.Marshal(j)
 	if e != nil {
 		return e
@@ -159,7 +211,9 @@ func (s *taskStore) pending() map[string]string {
 	for _, j := range s.list {
 		if j.Active() || j.State == "待入库" {
 			for _, w := range j.Works {
-				out[w.ID] = j.Key
+				if w.Receipt == "" {
+					out[w.ID] = j.Key
+				}
 			}
 		}
 	}
@@ -174,39 +228,70 @@ func (s *taskStore) reconcileArrivals(l Library, indexEpisodes bool, arrivals ma
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, j := range s.list {
-		if j.State != "待入库" || arrivals == nil && !l.Updated.After(j.Updated) {
+		if (j.State != "待入库" && !j.CanRetry()) || (arrivals == nil && !l.Updated.After(j.Updated)) {
 			continue
 		}
-		found, titlesOnly := true, false
-		for _, w := range j.Works {
+		if arrivals != nil && !slices.ContainsFunc(j.Works, func(w Work) bool { _, ok := arrivals[w.ID]; return ok && w.Receipt == "" }) {
+			continue
+		}
+		found, titlesOnly, changed := true, false, false
+		j.Works = slices.Clone(j.Works)
+		for i := range j.Works {
+			w := &j.Works[i]
+			if j.CanRetry() && len(w.Files) == 0 {
+				found = false
+				continue
+			}
+			if w.Receipt != "" {
+				titlesOnly = titlesOnly || w.Receipt == "已识别作品"
+				continue
+			}
 			extra, arrived := arrivals[w.ID]
 			if !arrived && (l.Titles[w.ID].ID == "" || !l.Updated.After(j.Updated)) {
 				found = false
-				break
+				continue
 			}
+			complete := !j.CanRetry() || !w.Remaining()
+			status := "已入库"
 			if strings.HasPrefix(w.ID, "tv/") {
-				for _, f := range w.Files {
-					if ep := episodeOf(f.Name); ep != 0 {
-						if !indexEpisodes {
-							titlesOnly = true
-							continue
-						}
-						if _, ok := slices.BinarySearch(l.Episodes[w.ID], ep); !ok && !slices.Contains(extra, ep) {
-							found = false
-							break
-						}
+				w.Files = slices.Clone(w.Files)
+				for k := range w.Files {
+					f := &w.Files[k]
+					ep := episodeOf(f.Name)
+					if ep == 0 || f.Receipt != "" || (j.CanRetry() && f.State != "已核验") {
+						continue
+					}
+					if !indexEpisodes {
+						titlesOnly = true
+						status = "已识别作品"
+						continue
+					}
+					if _, ok := slices.BinarySearch(l.Episodes[w.ID], ep); ok || slices.Contains(extra, ep) {
+						f.Receipt = "已入库"
+						changed = true
+					} else {
+						complete = false
 					}
 				}
 			}
+			if complete {
+				w.Receipt = status
+				changed = true
+			} else {
+				found = false
+			}
 		}
-		if found {
+		if found && !j.CanRetry() {
 			j.State = "已入库"
 			j.Message = "NovaEmby 已识别作品。整剧出现不代表全部集数齐全。"
 			if titlesOnly {
 				j.State = "已识别作品"
-				j.Message = "文件已核验，NovaEmby 已识别作品。未开启季集索引，请自行核对具体集号。"
+				j.Message = "未开启单集索引，请自行核对具体集号。"
 			}
 			s.save(j)
+		} else if changed {
+			// Keep the verification timestamp as the baseline for subsequent scans.
+			s.persist(j)
 		}
 	}
 }
@@ -220,7 +305,7 @@ func (n *node) enqueue(j Job) error {
 		}
 		for _, a := range o.Works {
 			for _, b := range j.Works {
-				if a.ID == b.ID {
+				if a.Receipt == "" && a.ID == b.ID {
 					return errors.New("已有执行中或待入库的任务，请先检查任务记录")
 				}
 			}
@@ -283,7 +368,7 @@ func (n *node) work() {
 		s.current = ""
 		s.mu.Unlock()
 		// The host may have reported arrival while the last file was verifying.
-		if j.State == "待入库" {
+		if j.State == "待入库" || j.CanRetry() {
 			n.mu.RLock()
 			if len(n.arrivals) > 0 {
 				s.reconcileArrivals(n.own, n.cfg.prefs.IndexEpisodes, n.arrivals)
@@ -297,16 +382,27 @@ func (n *node) execute(ctx context.Context, j *Job) error {
 	if err := n.tasks.update(*j); err != nil {
 		return err
 	}
-	for _, w := range j.Works {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		v, err := n.plan(ctx, w.ID, w.Peer)
+	var v Preview
+	var err error
+	direct := j.Preparing()
+	if direct {
+		v, err = n.prepareQueued(ctx, j)
 		if err != nil {
 			return err
 		}
+	}
+	for index, w := range j.Works {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !direct || index > 0 {
+			v, err = n.plan(ctx, w.ID, w.Peer)
+		}
+		if err != nil {
+			return j.Works[index].failed(err)
+		}
 		if v.Digest != w.Digest || v.Dirs[w.Label] != w.Dir {
-			return errors.New("来源或目录发生变化，已停止")
+			return j.Works[index].failed(errors.New("来源或目录发生变化，已停止"))
 		}
 		files := make([]Video, len(w.Files))
 		for i, f := range w.Files {
@@ -315,7 +411,7 @@ func (n *node) execute(ctx context.Context, j *Job) error {
 		n.mu.RLock()
 		receiver := n.receiver
 		n.mu.RUnlock()
-		_, e := receiveChecked(ctx, receiver, w.Dir, files, n.fetchVerification(v), func(i int, state string) error {
+		completed, e := receiveChecked(ctx, receiver, w.Dir, files, n.fetchVerification(v), func(i int, state string) error {
 			w.Files[i].State = state
 			if state == "已核验" {
 				w.Files[i].Checked = time.Now()
@@ -323,7 +419,10 @@ func (n *node) execute(ctx context.Context, j *Job) error {
 			return n.tasks.update(*j)
 		})
 		if e != nil {
-			return fmt.Errorf("《%s》 · %w", w.Name, e)
+			if completed < len(w.Files) && w.Files[completed].State != "未执行" {
+				w.Files[completed].Problem = e.Error()
+			}
+			return j.Works[index].failed(e)
 		}
 	}
 	return nil
@@ -359,9 +458,27 @@ func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 		render(w, "jobFiles", job.Works[i])
 		return
 	}
+	var warning string
 	if r.Method == "POST" {
 		id := r.PostFormValue("key")
-		if s.current == id && s.cancel != nil {
+		if r.URL.Path == "/tasks/delete" {
+			if job, ok := s.list[id]; ok {
+				if job.Active() || id == s.current {
+					warning = "请先取消任务，停止后再删除记录"
+				} else {
+					var err error
+					if s.db != nil {
+						_, err = s.db.Exec("DELETE FROM tasks WHERE id=?", id)
+					}
+					if err != nil {
+						warning = "删除失败，请检查任务数据库"
+					} else {
+						delete(s.list, id)
+						s.revision++
+					}
+				}
+			}
+		} else if s.current == id && s.cancel != nil {
 			s.cancel()
 		} else {
 			for i, j := range s.queue {
@@ -401,7 +518,9 @@ func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 		}
 		if j.Active() || j.State == "待入库" {
 			for _, work := range j.Works {
-				pending[work.ID] = true
+				if work.Receipt == "" {
+					pending[work.ID] = true
+				}
 			}
 		}
 	}
@@ -421,10 +540,10 @@ func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, tmpl, struct {
 		Shell
-		Jobs                    []Job
-		Counts                  map[string]int
-		Pending                 map[string]bool
-		Revision, State         string
-		Page, Pages, Prev, Next int
-	}{shell, all[(page-1)*perPage : min(len(all), page*perPage)], counts, pending, revision, state, page, pages, page - 1, page + 1})
+		Jobs                     []Job
+		Counts                   map[string]int
+		Pending                  map[string]bool
+		Revision, State, Warning string
+		Page, Pages, Prev, Next  int
+	}{shell, all[(page-1)*perPage : min(len(all), page*perPage)], counts, pending, revision, state, warning, page, pages, page - 1, page + 1})
 }

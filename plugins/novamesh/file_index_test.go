@@ -182,7 +182,7 @@ func TestRepairLibraryGrantAndPreview(t *testing.T) {
 		t.Fatal("offer not refreshed")
 	}
 	board = string(adminRequest(t, app, "/?peer=alice", nil).Body)
-	if !strings.Contains(board, "预览文件") || !strings.Contains(board, "同步好友授权") {
+	if !strings.Contains(board, "加入任务") || strings.Contains(board, "/preview") || !strings.Contains(board, "同步好友授权") {
 		t.Fatal("missing preview")
 	}
 	preview, err := receiver.plan(t.Context(), "movie/11", "alice")

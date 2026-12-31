@@ -1,7 +1,7 @@
 {
   "id": "novamesh",
   "name": "NovaMesh",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "protocol": 1,
   "dynamicLibraries": true,
   "minServerVersion": "0.18.13",
@@ -181,6 +181,12 @@
     },
     {
       "method": "POST",
+      "path": "/novamesh/tasks/delete",
+      "auth": "admin",
+      "timeoutSec": 10
+    },
+    {
+      "method": "POST",
       "path": "/novamesh/tasks/cancel",
       "auth": "admin",
       "timeoutSec": 120
@@ -208,6 +214,12 @@
       "path": "/novamesh/check-sources",
       "auth": "admin",
       "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/queue",
+      "auth": "admin",
+      "timeoutSec": 10
     },
     {
       "method": "POST",

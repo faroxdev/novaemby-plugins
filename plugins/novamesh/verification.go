@@ -50,7 +50,7 @@ func (n *node) fetchVerification(v Preview) pieceFetcher {
 		active := v.source != nil && n.cfg.Peers[v.Peer] == v.source
 		n.mu.RUnlock()
 		if !active || !q.allowed() {
-			return nil, "", errors.New("好友或校验请求已变化，请重新预览")
+			return nil, "", errors.New("好友或校验请求已变化，请重新核对")
 		}
 		q.ID = v.ID
 		body, err := json.Marshal(q)

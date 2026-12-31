@@ -19,10 +19,15 @@ type Preview struct {
 	Dirs                                               map[string]string
 	Existing                                           map[string]bool
 	FileIndex                                          []int
+	binding                                            string
 	source                                             *Peer
 }
 
 func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
+	return n.transferPlan(ctx, id, peer, true)
+}
+
+func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) (Preview, error) {
 	n.mu.RLock()
 	l, b, p := n.own, n.peers[peer], n.cfg.Peers[peer]
 	t, ok := b.Titles[id]
@@ -57,6 +62,10 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 	}
 	if host == nil || scope == "" {
 		return v, errors.New("请先选择本机媒体库")
+	}
+	v.binding = fingerprint([]any{version, scope, id, policyID(peer, p), t.Year})
+	if !resolve {
+		return v, nil
 	}
 	if err := host.checkTitle(ctx, ids, id, exists); err != nil {
 		return v, err
@@ -110,6 +119,13 @@ func (s *taskStore) remaining(v *Preview, previous string) error {
 			continue
 		}
 		remaining := map[Video]bool{}
+		if item.unresolved() && item.QueueScope == v.binding {
+			for _, f := range v.Files {
+				if item.matches(f) {
+					remaining[f] = true
+				}
+			}
+		}
 		for _, f := range item.Files {
 			if f.State != "已核验" {
 				remaining[f.Video] = true
@@ -173,6 +189,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 	}
 	f := r.PostForm
 	submit := r.URL.Path == "/receive"
+	direct := r.URL.Path == "/queue"
 	ids, peers := f["id"], f["peer"]
 	if !submit && len(ids) == 0 {
 		for _, choice := range f["choice"] {
@@ -186,7 +203,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	previous, qualities := f["previous"], f["quality"]
-	if len(ids) == 0 || len(ids) > batchLimit || len(peers) != len(ids) ||
+	if direct && (len(previous) > 0 || len(qualities) != len(ids) || len(f["target"]) > 1) || len(ids) == 0 || len(ids) > batchLimit || len(peers) != len(ids) ||
 		len(previous) > 0 && (len(previous) != len(ids) || slices.Contains(previous, "")) ||
 		len(qualities) > 1 && len(qualities) != len(ids) ||
 		submit && (len(f["digest"]) != len(ids) || len(f["target"]) != len(ids)) {
@@ -208,7 +225,33 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		if submit && f.Has(fmt.Sprintf("omit_%d", i)) {
 			continue
 		}
-		v, err := n.plan(r.Context(), id, peers[i])
+		v, err := n.transferPlan(r.Context(), id, peers[i], !direct)
+		if direct {
+			if err != nil {
+				result(w, err.Error())
+				return
+			}
+			q := qualities[i]
+			switch q {
+			case "", "4K", "1080p", "720p", "未知":
+			default:
+				result(w, "请选择有效的画质")
+				return
+			}
+			label := cmp.Or(f.Get("target"), v.Default)
+			if label == "" && len(v.Dirs) == 1 {
+				for key := range v.Dirs {
+					label = key
+				}
+			}
+			dir := v.Dirs[label]
+			if !browseDir(dir) {
+				result(w, "请先选择接收目录，或在设置中指定默认目录")
+				return
+			}
+			j.Works = append(j.Works, Work{ID: id, Name: v.Name, Peer: v.Peer, Label: label, Dir: dir, QueueScope: v.binding, Quality: q})
+			continue
+		}
 		if err == nil && len(previous) > 0 {
 			err = n.tasks.remaining(&v, previous[i])
 		}
@@ -265,6 +308,17 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		}
 		j.Works = append(j.Works, work)
 	}
+	if direct {
+		if err := n.enqueue(j); err != nil {
+			result(w, err.Error())
+			return
+		}
+		render(w, "queued", struct {
+			Key string
+			IDs []string
+		}{j.Key, ids})
+		return
+	}
 	if !submit {
 		if len(previous) > 0 && len(batch.Items) > 0 {
 			if err := n.markExisting(r.Context(), batch.Items); err != nil {
@@ -285,4 +339,49 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("HX-Redirect", "/tasks#job-"+j.Key)
 	w.WriteHeader(http.StatusOK)
+}
+
+// Resolve all destinations before writing anything. Reuse the first plan and
+// check the rest again just before copying, as earlier transfers may take time.
+func (n *node) prepareQueued(ctx context.Context, j *Job) (Preview, error) {
+	var first Preview
+	targets := map[string]bool{}
+	total := 0
+	for i := range j.Works {
+		w := &j.Works[i]
+		v, err := n.plan(ctx, w.ID, w.Peer)
+		if err != nil {
+			return first, w.failed(err)
+		}
+		if v.binding != w.QueueScope || v.Dirs[w.Label] != w.Dir {
+			return first, w.failed(errors.New("来源或目录发生变化，已停止"))
+		}
+		total += len(v.Files)
+		if total > 1500 {
+			return first, w.failed(errors.New("本批文件数超过 1500，请拆分"))
+		}
+		var files []TaskFile
+		for _, f := range v.Files {
+			if !w.matches(f) {
+				continue
+			}
+			key := strings.ToLower(path.Join(w.Dir, f.Name))
+			if targets[key] {
+				return first, w.failed(errors.New("批次内存在同名目标，请检查目录"))
+			}
+			targets[key] = true
+			files = append(files, TaskFile{Video: f, State: "未执行"})
+		}
+		if len(files) == 0 {
+			return first, w.failed(errors.New("没有符合所选画质的文件"))
+		}
+		w.Files, w.Digest = files, v.Digest
+		if i == 0 {
+			first = v
+		}
+		if err := n.tasks.update(*j); err != nil {
+			return first, err
+		}
+	}
+	return first, nil
 }

@@ -205,5 +205,5 @@ func (s sdkCatalog) checkTitle(ctx context.Context, ids []string, id string, pre
 	default:
 		return errors.New("宿主返回多个候选或编号冲突，请先核对本机版本")
 	}
-	return errors.New("本机片库已变化，请刷新片单后重新预览")
+	return errors.New("本机片库已变化，请刷新片单后重新核对")
 }
