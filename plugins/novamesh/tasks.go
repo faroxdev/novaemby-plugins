@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +33,12 @@ type Job struct {
 	Works               []Work
 }
 
-func (j Job) Active() bool { return j.State == "排队中" || j.State == "执行中" }
+func (j Job) Active() bool   { return j.State == "排队中" || j.State == "执行中" }
+func (j Job) CanRetry() bool { return j.State == "已停止" || j.State == "待核对" }
+func (w Work) Remaining() bool {
+	return slices.ContainsFunc(w.Files, func(f TaskFile) bool { return f.State != "已核验" })
+}
+
 func (j Job) Progress() string {
 	total, done := 0, 0
 	for _, w := range j.Works {
@@ -47,13 +53,14 @@ func (j Job) Progress() string {
 }
 
 type taskStore struct {
-	mu      sync.Mutex
-	db      *sql.DB
-	list    map[string]Job
-	queue   []Job
-	working bool
-	cancel  context.CancelFunc
-	current string
+	revision uint64
+	mu       sync.Mutex
+	db       *sql.DB
+	list     map[string]Job
+	queue    []Job
+	working  bool
+	cancel   context.CancelFunc
+	current  string
 }
 
 func (s *taskStore) open(file string) error {
@@ -140,6 +147,7 @@ func (s *taskStore) save(j Job) error {
 	if s.list == nil {
 		s.list = map[string]Job{}
 	}
+	s.revision++
 	s.list[j.Key] = snap
 	return nil
 }
@@ -160,15 +168,19 @@ func (s *taskStore) pending() map[string]string {
 func (s *taskStore) reconcile(l Library) { s.reconcileScan(l, true) }
 
 func (s *taskStore) reconcileScan(l Library, indexEpisodes bool) {
+	s.reconcileArrivals(l, indexEpisodes, nil)
+}
+func (s *taskStore) reconcileArrivals(l Library, indexEpisodes bool, arrivals map[string][]int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, j := range s.list {
-		if j.State != "待入库" || !l.Updated.After(j.Updated) {
+		if j.State != "待入库" || arrivals == nil && !l.Updated.After(j.Updated) {
 			continue
 		}
 		found, titlesOnly := true, false
 		for _, w := range j.Works {
-			if l.Titles[w.ID].ID == "" {
+			extra, arrived := arrivals[w.ID]
+			if !arrived && (l.Titles[w.ID].ID == "" || !l.Updated.After(j.Updated)) {
 				found = false
 				break
 			}
@@ -179,7 +191,7 @@ func (s *taskStore) reconcileScan(l Library, indexEpisodes bool) {
 							titlesOnly = true
 							continue
 						}
-						if _, ok := slices.BinarySearch(l.Episodes[w.ID], ep); !ok {
+						if _, ok := slices.BinarySearch(l.Episodes[w.ID], ep); !ok && !slices.Contains(extra, ep) {
 							found = false
 							break
 						}
@@ -265,10 +277,19 @@ func (n *node) work() {
 			j.State = "待核对"
 			j.Message = err.Error()
 			s.list[j.Key] = j
+			s.revision++
 		}
 		s.cancel = nil
 		s.current = ""
 		s.mu.Unlock()
+		// The host may have reported arrival while the last file was verifying.
+		if j.State == "待入库" {
+			n.mu.RLock()
+			if len(n.arrivals) > 0 {
+				s.reconcileArrivals(n.own, n.cfg.prefs.IndexEpisodes, n.arrivals)
+			}
+			n.mu.RUnlock()
+		}
 	}
 }
 func (n *node) execute(ctx context.Context, j *Job) error {
@@ -307,12 +328,37 @@ func (n *node) execute(ctx context.Context, j *Job) error {
 	}
 	return nil
 }
+func (j Job) Category() string {
+	switch {
+	case j.Active():
+		return "active"
+	case j.CanRetry():
+		return "review"
+	case j.State == "待入库":
+		return "waiting"
+	default:
+		return "done"
+	}
+}
+
 func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 	s := &n.tasks
 	n.mu.RLock()
 	shell := n.shell("任务")
 	n.mu.RUnlock()
+	q := r.URL.Query()
 	s.mu.Lock()
+	if r.Method == "GET" && q.Has("files") {
+		job, ok := s.list[q.Get("files")]
+		s.mu.Unlock()
+		i, err := strconv.Atoi(q.Get("work"))
+		if !ok || err != nil || i < 0 || i >= len(job.Works) {
+			http.NotFound(w, r)
+			return
+		}
+		render(w, "jobFiles", job.Works[i])
+		return
+	}
 	if r.Method == "POST" {
 		id := r.PostFormValue("key")
 		if s.current == id && s.cancel != nil {
@@ -330,21 +376,55 @@ func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	revision := strconv.FormatUint(s.revision, 10)
+	if r.Method == "GET" && r.URL.Query().Get("partial") == "1" && r.URL.Query().Get("revision") == revision {
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	const perPage = 10
+	state := q.Get("state")
+	switch state {
+	case "active", "review", "waiting", "done":
+	default:
+		state = ""
+	}
 	var all []Job
-	active := false
+	counts := map[string]int{}
+	pending := map[string]bool{}
 	for _, j := range s.list {
-		all = append(all, j)
-		active = active || j.Active()
+		category := j.Category()
+		counts[category]++
+		counts[""]++
+		if state == "" || category == state {
+			all = append(all, j)
+		}
+		if j.Active() || j.State == "待入库" {
+			for _, work := range j.Works {
+				pending[work.ID] = true
+			}
+		}
 	}
 	s.mu.Unlock()
-	slices.SortFunc(all, func(a, b Job) int { return b.Created.Compare(a.Created) })
+	slices.SortFunc(all, func(a, b Job) int {
+		if c := b.Created.Compare(a.Created); c != 0 {
+			return c
+		}
+		return strings.Compare(b.Key, a.Key)
+	})
+	pages := max(1, (len(all)+perPage-1)/perPage)
+	page, _ := strconv.Atoi(q.Get("page"))
+	page = max(1, min(page, pages))
 	tmpl := "tasks.html"
-	if r.Method == "POST" || r.URL.Query().Get("partial") == "1" {
+	if r.Method == "POST" || q.Get("partial") == "1" {
 		tmpl = "jobList"
 	}
 	render(w, tmpl, struct {
 		Shell
-		Jobs   []Job
-		Active bool
-	}{shell, all, active})
+		Jobs                    []Job
+		Counts                  map[string]int
+		Pending                 map[string]bool
+		Revision, State         string
+		Page, Pages, Prev, Next int
+	}{shell, all[(page-1)*perPage : min(len(all), page*perPage)], counts, pending, revision, state, page, pages, page - 1, page + 1})
 }

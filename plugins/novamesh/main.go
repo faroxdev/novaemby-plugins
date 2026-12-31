@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,6 +25,7 @@ import (
 var web embed.FS
 
 var views = template.Must(template.New("app").Funcs(template.FuncMap{
+	"batchLimit":    func() int { return batchLimit },
 	"base":          func() string { return meshPath },
 	"brandName":     func() string { return manifestInfo.Name },
 	"pluginVersion": func() string { return manifestInfo.Version },
@@ -68,6 +70,9 @@ type node struct {
 	afterRefresh    func()
 	catalog         catalogStore
 	matches         map[string]pairResult
+	arrivals        map[string][]int
+	arrivalVersion  uint64
+	missed          atomic.Bool
 	progress        scanProgress
 	peerFetch       sync.Mutex
 	mappingProbe    sync.Mutex
@@ -211,6 +216,7 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 			n.status[n.cfg.Name] = e.Error()
 		} else {
 			n.own = own
+			n.missed.Store(false)
 			n.tasks.reconcileScan(own, includeEpisodes)
 			delete(n.status, n.cfg.Name)
 		}
@@ -412,6 +418,7 @@ type boardPeer struct {
 	access       fileAccess
 	fileDirs     map[string][]mediaDir
 	gaps         map[string][]int
+	resolved     map[string][]int
 }
 
 func (p boardPeer) source(id string, missing []int, give bool, pending map[string]string) Source {
@@ -453,6 +460,9 @@ func (n *node) page(r *http.Request) Page {
 	sort.Strings(v.Peers)
 	v.Ready = v.HasCatalog && len(n.peers) > 0
 	v.State = n.syncView()
+	if n.missed.Load() {
+		v.Issues = append(v.Issues, "部分入库事件未能核对，请刷新清单。")
+	}
 	if v.Peer != "" && !slices.Contains(v.Peers, v.Peer) {
 		v.Peer = ""
 	}
@@ -499,9 +509,9 @@ func (n *node) page(r *http.Request) Page {
 			if match.Name != "" {
 				v.Pairs = append(v.Pairs, match.Comparison)
 			}
-			p := boardPeer{name: name, library: peer, gaps: match.Need}
+			p := boardPeer{name: name, library: peer, gaps: match.Need, resolved: match.resolved}
 			if v.Give {
-				p.gaps = match.Give
+				p.gaps, p.resolved = match.Give, nil
 				pol := n.cfg.policy(name)
 				p.shares = pol.Shares
 				p.access = n.cfg.access(pol)
@@ -563,6 +573,12 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			have, more = more, have
 		}
 		for id, missing := range p.gaps {
+			if now, ok := p.resolved[id]; ok {
+				if len(now) == 0 {
+					continue
+				}
+				missing = now
+			}
 			if !quality(p, id) {
 				continue
 			}
@@ -618,7 +634,7 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	const pageSize = 30
+	const pageSize = batchLimit
 	v.Total = len(filtered)
 	v.Pages = max(1, (v.Total+pageSize-1)/pageSize)
 	v.PageNo = min(v.Pages, max(v.PageNo, 1))
@@ -628,6 +644,9 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		r := &Row{Title: x.Title, Available: x.available, Conflict: x.conflict, LocalPoster: len(own.paths[x.ID]) > 0, Sources: make([]Source, 0, x.count)}
 		for _, p := range peers {
 			missing, ok := p.gaps[x.ID]
+			if now, changed := p.resolved[x.ID]; changed {
+				missing, ok = now, len(now) != 0
+			}
 			if !ok || !quality(p, x.ID) {
 				continue
 			}

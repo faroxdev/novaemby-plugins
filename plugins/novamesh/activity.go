@@ -30,7 +30,14 @@ func (n *node) updateChanges() {
 			return
 		}
 		keys[name] = n.cfg.Peers[name].URL
-		for id, gaps := range n.comparison(name).Need {
+		m := n.comparison(name)
+		for id, gaps := range m.Need {
+			if now, ok := m.resolved[id]; ok {
+				if len(now) == 0 {
+					continue
+				}
+				gaps = now
+			}
 			if len(gaps) == 0 {
 				next[id] = true
 			}

@@ -166,7 +166,7 @@ func (n *node) syncView() SyncView {
 	}
 	sort.Strings(v.Waiting)
 	v.Poll = v.Poll || len(v.Waiting) > 0
-	v.Version = fingerprint([]any{rev, n.own.Updated, n.status[n.cfg.Name], n.progress.ID, n.progress.Stopped, n.cfg.catalogReady(), v.Manual})
+	v.Version = fingerprint([]any{rev, n.arrivalVersion, n.missed.Load(), n.own.Updated, n.status[n.cfg.Name], n.progress.ID, n.progress.Stopped, n.cfg.catalogReady(), v.Manual})
 	return v
 }
 
@@ -190,6 +190,9 @@ func (n *node) syncStatus(w http.ResponseWriter, r *http.Request) {
 	n.mu.RUnlock()
 	if r.URL.Query().Get("version") != v.Version {
 		w.Header().Set("HX-Trigger", "catalogChanged")
+	} else if !v.Poll {
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	render(w, "syncState", v)
 }

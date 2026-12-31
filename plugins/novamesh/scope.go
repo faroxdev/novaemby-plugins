@@ -106,6 +106,8 @@ func (n *node) resetCatalog() {
 	}
 	n.own = Library{}
 	clear(n.matches)
+	clear(n.arrivals)
+	n.missed.Store(false)
 	if n.catalog.db != nil {
 		_ = n.catalog.drop(localSource)
 	}

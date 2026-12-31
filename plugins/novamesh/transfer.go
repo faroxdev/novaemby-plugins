@@ -13,13 +13,13 @@ import (
 )
 
 type Preview struct {
-	ID, Name, Peer, Digest, Default, Quality string
-	Files                                    []Video
-	Total                                    int64
-	Dirs                                     map[string]string
-	Existing                                 map[string]bool
-	FileIndex                                []int
-	source                                   *Peer
+	ID, Name, Peer, Digest, Default, Quality, Previous string
+	Files                                              []Video
+	Total                                              int64
+	Dirs                                               map[string]string
+	Existing                                           map[string]bool
+	FileIndex                                          []int
+	source                                             *Peer
 }
 
 func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
@@ -27,6 +27,9 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 	l, b, p := n.own, n.peers[peer], n.cfg.Peers[peer]
 	t, ok := b.Titles[id]
 	local, exists := l.Titles[id]
+	extra, arrived := n.arrivals[id]
+	have := mergeEpisodes(l.Episodes[id], extra)
+	exists = exists || arrived
 	blocked := n.status[peer] != "" || n.receiver == nil || n.status[n.cfg.Name] != "" || stale(l) || stale(b) || len(l.Titles) == 0 || p == nil || p.URL == "" || !ok || !b.Offers[id] || !validID.MatchString(id) || conflict(local, t)
 	for _, other := range n.peers {
 		if conflict(other.Titles[id], t) {
@@ -43,6 +46,9 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 	host, ids := n.hostCatalog, n.cfg.prefs.LibraryIDs
 	scope := n.binding(localSource)
 	n.mu.RUnlock()
+	if arrived && len(diffEpisodes(have, b.Episodes[id])) == 0 {
+		return v, errors.New("作品已入库或已无缺集，请刷新差异")
+	}
 	if blocked {
 		return Preview{}, errors.New("请检查接收设置、片单时效、年份与对方授权")
 	}
@@ -68,7 +74,7 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 		}
 	}
 	if exists {
-		filtered, e := filesForGap(l.Episodes[id], b.Episodes[id], v.Files)
+		filtered, e := filesForGap(have, b.Episodes[id], v.Files)
 		if e != nil {
 			return v, e
 		}
@@ -82,6 +88,83 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 	return v, nil
 }
 func result(w http.ResponseWriter, msg string) { render(w, "message", msg) }
+
+const batchLimit = 30
+
+type batchPreview struct {
+	Items   []Preview
+	Skipped []string
+}
+
+// Keep original manifest indexes even when a retry contains gaps. Reapply this
+// restriction at submit time so a retry can't pick up a different version.
+func (s *taskStore) remaining(v *Preview, previous string) error {
+	s.mu.Lock()
+	prior := s.list[previous]
+	s.mu.Unlock()
+	if !prior.CanRetry() {
+		return errors.New("原任务已不可重试，请刷新任务页")
+	}
+	for _, item := range prior.Works {
+		if item.ID != v.ID || item.Peer != v.Peer || v.Dirs[item.Label] != item.Dir {
+			continue
+		}
+		remaining := map[Video]bool{}
+		for _, f := range item.Files {
+			if f.State != "已核验" {
+				remaining[f.Video] = true
+			}
+		}
+		v.Total = 0
+		for i, f := range v.Files {
+			if remaining[f] {
+				v.FileIndex = append(v.FileIndex, i)
+				v.Total += f.Size
+			}
+		}
+		v.Files = slices.DeleteFunc(v.Files, func(f Video) bool { return !remaining[f] })
+		if len(v.Files) == 0 {
+			return errors.New("没有仍匹配原任务的剩余文件，请回到补库核对")
+		}
+		v.Default, v.Previous = item.Label, previous
+		return nil
+	}
+	return errors.New("原接收目录或好友已变更，请重新选择来源")
+}
+
+// List each retry directory only once, and release its entries before the next.
+func (n *node) markExisting(ctx context.Context, items []Preview) error {
+	byDir := map[string][]*Preview{}
+	for i := range items {
+		v := &items[i]
+		dir := v.Dirs[v.Default]
+		byDir[dir] = append(byDir[dir], v)
+	}
+	n.mu.RLock()
+	d := n.receiver
+	n.mu.RUnlock()
+	if d == nil {
+		return errors.New("请先配置接收")
+	}
+	for dir, group := range byDir {
+		entries, err := d.List(ctx, dir)
+		if err != nil {
+			return err
+		}
+		names := map[string]bool{}
+		for _, x := range entries {
+			names[strings.ToLower(x.Name)] = true
+		}
+		for _, v := range group {
+			v.Existing = map[string]bool{}
+			for _, file := range v.Files {
+				v.Existing[file.Name] = names[strings.ToLower(file.Name)]
+			}
+		}
+	}
+	return nil
+}
+
 func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	if err := r.ParseForm(); err != nil {
@@ -94,17 +177,23 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 	if !submit && len(ids) == 0 {
 		for _, choice := range f["choice"] {
 			peer, id, ok := strings.Cut(choice, ":")
-			if ok {
-				ids = append(ids, id)
-				peers = append(peers, peer)
+			if !ok {
+				result(w, "请选择有效的作品和来源")
+				return
 			}
+			ids = append(ids, id)
+			peers = append(peers, peer)
 		}
 	}
-	if len(ids) == 0 || len(ids) > 30 || len(peers) != len(ids) || submit && (len(f["digest"]) != len(ids) || len(f["target"]) != len(ids)) {
+	previous, qualities := f["previous"], f["quality"]
+	if len(ids) == 0 || len(ids) > batchLimit || len(peers) != len(ids) ||
+		len(previous) > 0 && (len(previous) != len(ids) || slices.Contains(previous, "")) ||
+		len(qualities) > 1 && len(qualities) != len(ids) ||
+		submit && (len(f["digest"]) != len(ids) || len(f["target"]) != len(ids)) {
 		result(w, "请选择 1–30 部作品，每部选择一位好友")
 		return
 	}
-	var previews []Preview
+	var batch batchPreview
 	j := Job{Key: key(), Created: time.Now(), State: "排队中"}
 	seen := map[string]bool{}
 	targets := map[string]bool{}
@@ -115,10 +204,25 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seen[id] = true
-		v, e := n.plan(r.Context(), id, peers[i])
-		if e != nil {
-			result(w, e.Error())
-			return
+		// An explicitly omitted row keeps its position in every form array.
+		if submit && f.Has(fmt.Sprintf("omit_%d", i)) {
+			continue
+		}
+		v, err := n.plan(r.Context(), id, peers[i])
+		if err == nil && len(previous) > 0 {
+			err = n.tasks.remaining(&v, previous[i])
+		}
+		if err != nil {
+			if submit || len(ids) == 1 || r.Context().Err() != nil {
+				result(w, err.Error())
+				return
+			}
+			// Only previews may be partial. Never queue a partial submission.
+			n.mu.RLock()
+			title := n.peers[peers[i]].Titles[id].Name
+			n.mu.RUnlock()
+			batch.Skipped = append(batch.Skipped, fmt.Sprintf("《%s》 · %s · %s", cmp.Or(title, id), peers[i], err))
+			continue
 		}
 		total += len(v.Files)
 		if total > 1500 {
@@ -127,65 +231,10 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		}
 		if !submit {
 			v.Quality = f.Get("quality")
-			if old := f.Get("previous"); old != "" {
-				n.tasks.mu.Lock()
-				prior := n.tasks.list[old]
-				n.tasks.mu.Unlock()
-				var matched bool
-				for _, item := range prior.Works {
-					if item.ID == v.ID && item.Peer == v.Peer && v.Dirs[item.Label] == item.Dir {
-						matched = true
-						// A retry must not silently select other versions, additions, or
-						// already verified files which a media manager may have moved.
-						remaining := map[Video]bool{}
-						for _, f := range item.Files {
-							if f.State != "已核验" {
-								remaining[f.Video] = true
-							}
-						}
-						for i, f := range v.Files {
-							if remaining[f] {
-								v.FileIndex = append(v.FileIndex, i)
-							}
-						}
-						v.Files = slices.DeleteFunc(v.Files, func(f Video) bool { return !remaining[f] })
-						v.Total = 0
-						for _, f := range v.Files {
-							v.Total += f.Size
-						}
-						if len(v.Files) == 0 {
-							result(w, "没有仍匹配原任务的剩余文件，请回到补库核对")
-							return
-						}
-						v.Default = item.Label
-						n.mu.RLock()
-						d := n.receiver
-						n.mu.RUnlock()
-						if d == nil {
-							result(w, "请先配置接收")
-							return
-						}
-						entries, err := d.List(r.Context(), item.Dir)
-						if err != nil {
-							result(w, err.Error())
-							return
-						}
-						v.Existing = map[string]bool{}
-						for _, file := range v.Files {
-							for _, x := range entries {
-								if strings.EqualFold(x.Name, file.Name) {
-									v.Existing[file.Name] = true
-								}
-							}
-						}
-					}
-				}
-				if !matched {
-					result(w, "原接收目录或好友已变更，请重新选择来源")
-					return
-				}
+			if len(qualities) > 1 {
+				v.Quality = qualities[i]
 			}
-			previews = append(previews, v)
+			batch.Items = append(batch.Items, v)
 			continue
 		}
 		label := f["target"][i]
@@ -196,6 +245,9 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		}
 		work := Work{ID: id, Name: v.Name, Peer: v.Peer, Label: label, Dir: dir, Digest: v.Digest}
 		for k, file := range v.Files {
+			if len(v.FileIndex) > 0 {
+				k = v.FileIndex[k]
+			}
 			if !f.Has(fmt.Sprintf("file_%d_%d", i, k)) {
 				continue
 			}
@@ -214,7 +266,17 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		j.Works = append(j.Works, work)
 	}
 	if !submit {
-		render(w, "preview", previews)
+		if len(previous) > 0 && len(batch.Items) > 0 {
+			if err := n.markExisting(r.Context(), batch.Items); err != nil {
+				result(w, err.Error())
+				return
+			}
+		}
+		render(w, "preview", batch)
+		return
+	}
+	if len(j.Works) == 0 {
+		result(w, "请至少选择一个文件")
 		return
 	}
 	if e := n.enqueue(j); e != nil {

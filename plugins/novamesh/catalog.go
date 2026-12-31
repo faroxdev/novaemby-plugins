@@ -18,6 +18,7 @@ type catalogStore struct{ db *sql.DB }
 type pairResult struct {
 	Comparison
 	Need, Give map[string][]int
+	resolved   map[string][]int
 }
 
 const schema = `
@@ -34,6 +35,14 @@ const schema = `
  etag TEXT NOT NULL, syncing INTEGER NOT NULL, skipped INTEGER NOT NULL,
  abnormal INTEGER NOT NULL, episode_error TEXT NOT NULL, episode_count INTEGER NOT NULL
  ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS local_receipts(
+ source TEXT NOT NULL REFERENCES snapshots(source) ON DELETE CASCADE,
+ library TEXT NOT NULL, item TEXT NOT NULL, series TEXT NOT NULL,
+ title TEXT NOT NULL, episode INTEGER NOT NULL,
+ PRIMARY KEY(library,item)
+ ) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS receipts_by_title ON local_receipts(title,episode);
+ CREATE INDEX IF NOT EXISTS receipts_by_series ON local_receipts(library,series);
  CREATE TABLE IF NOT EXISTS local_items(
  source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE,
  ids TEXT NOT NULL
@@ -120,6 +129,7 @@ func (n *node) openCatalog() error {
 		}
 	}
 	n.matches = map[string]pairResult{}
+	n.arrivals = map[string][]int{}
 	for src, k := range known {
 		if k == "" || k != n.binding(src) {
 			if err = n.catalog.drop(src); err != nil {
@@ -142,6 +152,9 @@ func (n *node) openCatalog() error {
 		}
 	}
 	if len(n.own.Titles) > 0 {
+		if err = readReceipts(db, n.arrivals, ""); err != nil {
+			return err
+		}
 		for name := range n.peers {
 			match, e := sqlCompare(db, name)
 			if e != nil {
@@ -434,6 +447,12 @@ func (n *node) persistOwn(next Library) error {
 			return err
 		}
 		if count, err := res.RowsAffected(); err == nil && count == 1 {
+			if len(n.arrivals) > 0 {
+				if _, err = n.catalog.db.Exec("DELETE FROM local_receipts"); err != nil {
+					return err
+				}
+				clear(n.arrivals)
+			}
 			return nil
 		}
 	}
@@ -469,6 +488,9 @@ func (n *node) indexSnapshot(src string, l Library) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	if src == localSource {
+		clear(n.arrivals)
+	}
 	for k, v := range next {
 		n.matches[k] = v
 	}
@@ -478,7 +500,7 @@ func (n *node) indexSnapshot(src string, l Library) error {
 // Only isolated test fixtures have no database.
 func (n *node) comparison(name string) pairResult {
 	if n.catalog.db != nil {
-		return n.matches[name]
+		return n.applyArrivals(n.matches[name], n.peers[name])
 	}
 	b := n.peers[name]
 	m := pairResult{Comparison: compareLibraries(name, n.own, b), Need: map[string][]int{}, Give: map[string][]int{}}
@@ -493,5 +515,5 @@ func (n *node) comparison(name string) pairResult {
 	}
 	collect(n.own, b, m.Need)
 	collect(b, n.own, m.Give)
-	return m
+	return n.applyArrivals(m, b)
 }

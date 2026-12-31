@@ -42,6 +42,9 @@ if (appBase) {
       navigationError(detail.xhr.status);
       return;
     }
+    if (detail.target.matches(".file-list") && detail.xhr.status !== 200) {
+      detail.target.textContent = "未能读取文件记录，请刷新任务页。";
+    }
     if (detail.requestConfig.verb !== "post" && detail.target.id !== "board") return;
     const code = detail.xhr.status;
     if (code >= 200 && code < 300) return;
@@ -232,7 +235,7 @@ document.addEventListener("catalogChanged",()=>{
  const state=document.getElementById("sync-state");
  const reload=document.getElementById("sync-reload");
  if(!state||!reload)return;
- if(document.querySelector(".batch:checked,#action form,#work-detail[open]")||document.activeElement?.closest("#filters")){
+ if(document.querySelector("#action form,#work-detail[open],#selected[open],#batch-form.htmx-request")||document.activeElement?.closest("#filters")){
    const btn=document.createElement("button");
    btn.type="button"; btn.className="compact";btn.textContent="片单已更新，重新比对";
    btn.onclick=()=>htmx.trigger(reload,"refreshBoard");
@@ -375,7 +378,7 @@ function updateSyncHelp() {
   if (!mode) return;
   byID("sync-mode-help").textContent = mode.value === "0"
     ? "「补库 → 刷新清单」更新本机和所有好友。只更新一位好友时，点「好友 → 同步好友」。"
-    : "媒体库变化后自动更新。定时更新还需在 NovaEmby 的计划任务中启用「同步互补片库」。";
+    : "入库后自动核对差异。定时同步需在 NovaEmby 计划任务中启用“同步互补片库”。";
 }
 document.addEventListener("change", event => {
   if (event.target.matches("#identity [name=minutes]")) updateSyncHelp();
@@ -450,7 +453,11 @@ for (const type of ["load", "error"]) {
 
 // The rail, theme controls and folder dialog live outside the swapped area.
 // Initialize each new view synchronously, including back/forward restores.
+const selected = new Map();
+let selectionVersion = 0;
 function initWorkspace() {
+  selected.clear();
+  selectionVersion++;
   for (const link of document.querySelectorAll("#rail nav a")) {
     if (link.pathname === location.pathname || link.pathname === location.pathname + "/") {
       link.setAttribute("aria-current", "page");
@@ -481,6 +488,9 @@ document.addEventListener("htmx:afterSwap", event => {
 });
 
 document.addEventListener("click", event => {
+  if (event.target.closest("#jobs-refresh")) {
+    byID("jobs-refresh").href = location.pathname + location.search;
+  }
   if (event.target.closest("#switch-layout")) {
     const list = !byID("works").classList.contains("list");
     applyLayout(list);
@@ -526,32 +536,189 @@ document.addEventListener("click", event => {
   }
 });
 
-// Each title has exactly one source in a batch.
-function updateBatch() {
-  const button = byID("batch-preview");
-  if (!button) return;
-  const count = document.querySelectorAll(".batch:checked").length;
-  button.disabled = !count;
-  button.textContent = count ? `批量预览（${count} 部）` : "批量预览";
+// Keep the cart local to this view. No private titles in browser storage or URLs.
+function triState(box, count, total) {
+  box.checked = count > 0 && count === total;
+  box.indeterminate = count > 0 && count < total;
+  box.disabled = total === 0;
 }
-document.addEventListener("change", ({target}) => {
-  if (!target.matches(".batch")) return;
-  if (target.checked) {
-    for (const other of document.querySelectorAll(".batch:checked")) {
-      if (target !== other && other.dataset.work === target.dataset.work) other.checked = false;
+function chooseSource(input) {
+  const {work, title, previous, quality} = input.dataset;
+  if (selected.size >= Number(byID("batch").dataset.limit) && !selected.has(work)) return false;
+  selected.set(work, {choice:input.value, title, previous, quality});
+  return true;
+}
+function updateBatch(note = "") {
+  const bar = byID("batch");
+  if (!bar) return;
+  const page = new Set();
+  const checked = new Set();
+  for (const input of document.querySelectorAll(".batch")) {
+    const {work, previous} = input.dataset;
+    const item = selected.get(work);
+    page.add(work);
+    input.checked = item?.choice === input.value && item.previous === previous;
+    if (input.checked) checked.add(work);
+  }
+  for (const box of document.querySelectorAll(".select-job")) {
+    const job = box.closest(".job");
+    triState(box, job.querySelectorAll(".batch:checked").length, job.querySelectorAll(".batch").length);
+  }
+  bar.hidden = !page.size && !selected.size;
+  byID("batch-tools").hidden = !selected.size;
+  triState(byID("select-page"), checked.size, page.size);
+  const menu = byID("selected");
+  if (!selected.size) menu.open = false;
+  menu.querySelector("summary").textContent = "已选 " + selected.size + " / " + bar.dataset.limit;
+  byID("batch-note").textContent = note;
+  const list = menu.querySelector("ul");
+  const fields = byID("batch-fields");
+  fields.replaceChildren();
+  list.replaceChildren();
+  for (const [work, {choice, title, quality, previous}] of selected) {
+    const row = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = [title, choice.split(":")[0], quality].filter(Boolean).join(" · ");
+    const remove = document.createElement("button");
+    remove.className = "quiet compact";
+    remove.type = "button";
+    remove.dataset.removeWork = work;
+    remove.textContent = "移除";
+    remove.setAttribute("aria-label", "移除 " + title);
+    row.append(name, remove);
+    list.append(row);
+    for (const [name, value] of Object.entries({choice, quality, previous})) {
+      if (value === undefined) continue;
+      const field = document.createElement("input");
+      field.type = "hidden";
+      field.name = name;
+      field.value = value;
+      fields.append(field);
     }
   }
-  updateBatch();
-});
-document.addEventListener("htmx:afterSettle", ({target}) => {
-  if (target.id === "board") {
-    restoreLayout();
-    updateBatch();
+}
+function selectionChanged(limited = false) {
+  selectionVersion++;
+  if (!byID("receive")?.classList.contains("htmx-request")) byID("review")?.remove();
+  updateBatch(limited ? "已达上限，请分批处理" : "");
+}
+document.addEventListener("change", ({target}) => {
+  if (target.matches(".batch")) {
+    if (!target.checked) selected.delete(target.dataset.work);
+    selectionChanged(target.checked && !chooseSource(target));
+  } else if (target.matches("#select-page,.select-job")) {
+    let limited = false;
+    const scope = target.closest(".job") || document;
+    for (const input of scope.querySelectorAll(".batch")) {
+      if (!target.checked) {
+        if (input.checked) selected.delete(input.dataset.work);
+      } else if ((scope !== document || !selected.has(input.dataset.work)) && !chooseSource(input)) limited = true;
+    }
+    selectionChanged(limited);
   }
 });
-window.addEventListener("pageshow", updateBatch);
+document.addEventListener("click", ({target}) => {
+  const menu = byID("selected");
+  if (menu?.open && !menu.contains(target)) menu.open = false;
+  if (target.id === "clear-batch") selected.clear();
+  else if (target.dataset.removeWork) selected.delete(target.dataset.removeWork);
+  else return;
+  selectionChanged();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && byID("selected")?.open) {
+    byID("selected").open = false;
+    byID("selected").querySelector("summary").focus();
+  }
+});
+document.addEventListener("htmx:beforeRequest", ({detail}) => {
+  if (!detail.elt.matches('[hx-post$="/preview"]')) return;
+  const version = selectionVersion;
+  detail.elt.addEventListener("htmx:beforeOnLoad", event => {
+    if (version !== selectionVersion) event.preventDefault();
+  }, {once:true});
+});
+let expandedJobs = [];
+document.addEventListener("htmx:beforeSwap", ({detail}) => {
+  if (detail.target.id === "jobs") expandedJobs = [...document.querySelectorAll("#jobs details[open]")].map(d => d.id);
+});
+document.addEventListener("htmx:afterSettle", ({target}) => {
+  if (target.id === "board") restoreLayout();
+  if (target.id === "jobs") {
+    for (const id of expandedJobs) {
+      const panel = byID(id);
+      if (panel) panel.open = true;
+    }
+    expandedJobs = [];
+  }
+});
+document.addEventListener("htmx:afterSwap", ({target}) => {
+  if (target.id === "board") restoreLayout();
+  if (target.id === "board" || target.id === "jobs") updateBatch();
+  if (target.id === "action") updateReview();
+});
+window.addEventListener("pageshow", () => updateBatch());
 
-
+function updateReview() {
+  const form = byID("receive");
+  if (!form) return;
+  let works = 0, count = 0, size = 0, available = 0, picked = 0;
+  for (const row of form.querySelectorAll(".review-work")) {
+    const files = row.querySelectorAll("[data-size]");
+    let checked = 0, eligible = 0, chosen = 0;
+    const qualities = new Set();
+    for (const file of files) {
+      if (!file.hasAttribute("data-existing") || file.checked) {
+        eligible++;
+        if (file.checked) chosen++;
+      }
+      if (file.checked) {
+        checked++;
+        qualities.add(file.dataset.quality);
+        size += Number(file.dataset.size);
+      }
+    }
+    if (checked) works++;
+    count += checked;
+    available += eligible;
+    picked += chosen;
+    row.querySelector(".file-count").textContent = checked + " / " + files.length + " 个文件" + (qualities.size === 1 ? " · " + [...qualities][0] : "");
+    row.querySelector("[name^=omit_]").disabled = checked > 0;
+    row.querySelector("[name=target]").required = checked > 0;
+    const toggle = row.querySelector(".work-files");
+    if (toggle) triState(toggle, chosen, eligible);
+  }
+  triState(byID("all-files"), picked, available);
+  byID("file-total").textContent = works + " 部 · " + count + " 个文件 · " + (size / 2**30).toFixed(2) + " GiB";
+  if (!form.classList.contains("htmx-request")) form.querySelector("[type=submit]").disabled = count === 0;
+}
+document.addEventListener("change", ({target}) => {
+  const form = target.closest("#receive");
+  if (!form) return;
+  if (target.matches("#all-files,.work-files,#file-quality")) {
+    const scope = target.closest(".review-work") || form;
+    for (const file of scope.querySelectorAll("[data-size]")) {
+      if (target.value === "reset") file.checked = file.defaultChecked;
+      else if (target.id === "file-quality") file.checked = !file.hasAttribute("data-existing") && file.dataset.quality === target.value;
+      else file.checked = target.checked && !file.hasAttribute("data-existing");
+    }
+    if (target.id === "file-quality") target.value = "";
+  } else if (target.id === "all-targets" && target.value) {
+    for (const select of form.querySelectorAll("[name=target]")) select.value = target.value;
+  } else if (target.name === "target" && byID("all-targets")) byID("all-targets").value = "";
+  updateReview();
+});
+document.addEventListener("click", ({target}) => {
+  if (target.id !== "toggle-files") return;
+  const rows = document.querySelectorAll(".review-work details");
+  const open = [...rows].some(row => !row.open);
+  for (const row of rows) row.open = open;
+});
+document.addEventListener("toggle", ({target}) => {
+  if (target.matches(".review-work details") && byID("toggle-files")) {
+    byID("toggle-files").textContent = document.querySelector(".review-work details:not([open])") ? "全部展开" : "全部收起";
+  }
+}, true);
 // An episode filter and a movie-only filter are mutually exclusive.
 document.addEventListener("change", ({target}) => {
   if (!target.matches("#filters select.filter")) return;

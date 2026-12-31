@@ -1,13 +1,14 @@
 {{template "start" .Shell}}
-<div class="heading"><div><h1>好友配对</h1><p>配对后共享所选媒体库的片单。按好友授权文件后，对方还可获取文件清单和限量秒传校验片段。</p></div></div>
+<div class="heading"><h1>好友</h1></div>
 <div id="friends">{{template "friends" .}}</div>
 {{template "finish"}}
 
 {{define "friends"}}
 <section hx-target="#friends" hx-sync="#friends:drop">
 {{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
-<div class="panel pairing">
-<div class="summary"><h2>{{template "icon" "link-2"}}添加好友</h2></div>
+<details class="panel pairing" {{if or .Pending (not .Peers) (not .PublicURL)}}open{{end}}>
+<summary>{{if .Pending}}配对进度{{else}}添加好友{{end}}</summary>
+<p>配对后共享所选库的片单。文件清单和秒传校验片段需另行授权。</p>
 {{if .PublicURL}}
 {{with .Pending}}
 <div {{if or (eq .Stage "invite") (eq .Stage "waiting") (eq .Stage "sending")}}hx-get="{{base}}/friends?state={{.ID}}-{{.Stage}}" hx-trigger="every 5s"{{end}}>
@@ -31,27 +32,27 @@
   {{end}}
 </div>
 {{else}}
-<p>链接包含地址和邀请码，每位好友用一条，15 分钟内有效。配对成功后双方都会记住对方，重启后也无需重新配对。</p>
+<p>邀请链接包含本机地址和邀请码，仅限一位好友使用，15 分钟内有效。</p>
 <form class="pair-actions" method="post" hx-post="{{base}}/friends/preview">
   <input name="code" required autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="粘贴好友发来的完整邀请链接" aria-label="好友邀请链接">
   <button type="submit">查看邀请</button>
 </form>
-<div class="pair-actions"><button type="button" class="primary" hx-post="{{base}}/friends/create">{{template "icon" "plus"}}生成邀请链接</button><small>生成后复制给一位好友</small></div>
+<div class="pair-actions"><button type="button" class="primary" hx-post="{{base}}/friends/create">{{template "icon" "plus"}}生成邀请链接</button></div>
 {{end}}
 <small>本机 · {{.Node}} · {{.PublicURL}}</small>
 {{else}}
 <p>请在<a href="{{base}}/settings#identity">主机与同步</a>填写好友能访问的本机 HTTPS 地址，所有好友共用。</p>
 <div class="boundary">{{template "icon" "shield-check"}}仅向好友开放配对和片单接口，请保留管理页的访问限制。</div>
 {{end}}
-</div>
-<h2 class="subheading">我的好友 <small>{{len .Peers}}</small></h2>
+</details>
+{{if .Peers}}<h2 class="subheading">已配对 <small>{{len .Peers}} 位</small></h2>{{end}}
 <div id="action"></div><div class="panel peer-list">
 {{range $name,$p:=.Peers}}
 {{$info:=index $.Info $name}}<div class="peer-info">
 <form method="post" hx-post="{{base}}/friends/remove" hx-confirm="确定从本机移除该好友并撤销访问权限？对方的好友列表需由对方清理。">
   <span class="avatar">{{template "icon" "server"}}</span>
   <div><strong>{{$name}}</strong><small>{{if $p.URL}}{{$p.URL}}{{else}}仅允许对方访问{{end}}</small></div>
-  <input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="url" value="{{$p.URL}}"><button>解除配对</button>
+  <input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="url" value="{{$p.URL}}"><button class="quiet compact">解除配对</button>
 </form>
 <div class="peer-controls">
 <div class="row-actions"><small>{{$info.Status}}</small>
@@ -80,7 +81,7 @@
 </form>
 {{range $id,$s:=$info.Shares}}<div class="summary"><span>{{with index $info.Titles $id}}{{.Name}}{{end}} <code>{{$id}}</code></span>{{template "revoke" (dirRow $name $id)}}</div>{{end}}
 </details></div></div>
-{{else}}<div class="empty">{{template "icon" "users-round"}}还没有配对的好友</div>{{end}}
+{{end}}
 </div>
 </section>
 {{end}}

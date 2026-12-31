@@ -39,6 +39,7 @@ type meshApp struct {
 	n       *node
 	handler http.Handler
 	dirty   chan struct{}
+	items   chan itemEvent
 }
 
 // Use an installation-local identity, independent of the public alias.
@@ -80,10 +81,14 @@ func (a *meshApp) openHost(dir, serverID string, catalog nativeCatalog) error {
 		n.tasks.db.Close()
 		return err
 	}
+	if len(n.arrivals) > 0 {
+		n.tasks.reconcileArrivals(n.own, n.cfg.prefs.IndexEpisodes, n.arrivals)
+	}
 	n.life, n.stop = context.WithCancel(context.Background())
 	a.n = n
 	a.handler = n.routes()
 	a.dirty = make(chan struct{}, 1)
+	a.items = make(chan itemEvent, 2048)
 	return nil
 }
 
@@ -99,6 +104,7 @@ func (a *meshApp) init(h *sdk.Host) error {
 	a.reportSetup(h)
 	a.n.launch(a.n.watchPeers)
 	a.n.launch(a.schedule)
+	a.n.launch(a.watchItems)
 	return nil
 }
 
@@ -227,13 +233,15 @@ func (a *meshApp) changed(_ *sdk.Host, ev sdk.Event) {
 	var payload struct{ LibraryID json.RawMessage }
 	a.n.mu.RLock()
 	defer a.n.mu.RUnlock()
-	if a.n.cfg.prefs.Minutes == 0 || !a.n.cfg.catalogReady() {
+	if !a.n.cfg.catalogReady() || ev.Decode(&payload) != nil {
 		return
 	}
-	if ev.Decode(&payload) == nil {
-		if id := rawID(payload.LibraryID); id != "" && id != "null" && !slices.Contains(a.n.cfg.prefs.LibraryIDs, id) {
-			return
-		}
+	id := rawID(payload.LibraryID)
+	if id != "" && id != "null" && !slices.Contains(a.n.cfg.prefs.LibraryIDs, id) {
+		return
+	}
+	if a.itemChange(ev, id) || a.n.cfg.prefs.Minutes == 0 {
+		return
 	}
 	select {
 	case a.dirty <- struct{}{}:

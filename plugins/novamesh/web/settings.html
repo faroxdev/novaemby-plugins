@@ -14,7 +14,7 @@
 {{template "finish"}}
 {{define "libraryPicker"}}
 <div id="library-picker" {{if .Success}}hx-swap-oob="true"{{end}}>
-<div class="summary"><h2>{{template "icon" "database"}}本机媒体库</h2><span class="type">{{if .Profile.LibraryIDs}}已保存 {{len .Profile.LibraryIDs}} 个库{{else}}尚未共享{{end}}</span></div>
+<div class="summary"><h2>本机媒体库</h2><span class="type">{{if .Profile.LibraryIDs}}已保存 {{len .Profile.LibraryIDs}} 个库{{else}}尚未共享{{end}}</span></div>
 <p>所有已配对的好友都能看到所选库的片名、年份和 TMDB ID。海报、季集编号和文件清单需分别授权。</p>
 <form id="library-scope" method="post" hx-post="{{base}}/settings/libraries" hx-target="#scope-result" hx-disabled-elt="find button" hx-confirm="确认共享所选媒体库的片单？范围变化后，需重新授权海报、文件清单和季集编号。">
 <input type="hidden" name="selection" value="{{.Selection}}">
@@ -46,20 +46,21 @@
 {{if not (and .HasRead .HasWrite)}}<div class="notice">如需{{if .HasRead}}接收文件，请在 NovaEmby「插件设置」填写 CD2 读写密钥。{{else if .HasWrite}}分享文件，请在 NovaEmby「插件设置」填写 CD2 只读密钥。{{else}}传文件，请先在 NovaEmby「插件设置」保存 CD2 地址和密钥。只比片单可以跳过此页。{{end}}</div>{{end}}
 {{with .Profile}}
 <input type="hidden" name="section" value="storage">
-<div class="summary"><h2>接收目录</h2><small>可选 · 接收好友的文件</small></div>
-<p>给目录起个名字，再选择文件要存入的 CD2 文件夹。接收时可改选。若密钥已限定到目标文件夹，可直接选择根目录 /。</p>
+<h2>接收目录</h2>
+<p>为 CD2 接收目录命名，转存时可改选。密钥已限定到目标文件夹时可直接选 /。</p>
 <div id="dirs">{{range $k,$v:=.Dirs}}{{template "dirRow" (dirRow $k $v)}}{{else}}{{template "dirRow" (dirRow "" "")}}{{end}}</div>
-<button type="button" class="quiet" data-add="dirs">＋ 添加接收目录</button>
+<button type="button" class="quiet" data-add="dirs">{{template "icon" "plus"}}添加接收目录</button>
 {{template "defaults" .}}
-<hr><div class="summary"><h2>分享目录</h2><small>可选 · 向好友提供文件</small></div><p>选择允许 NovaMesh 查找文件的 CD2 文件夹。可选 / 作为密钥可见的根目录，范围包括该密钥可读的全部子目录。好友无法浏览目录。文件授权包含清单和秒传校验片段，每位好友每个文件累计最多 1 MiB。</p>
-<div id="roots">{{range .Roots}}{{template "rootRow" .}}{{else}}{{template "rootRow" ""}}{{end}}</div><button type="button" class="quiet" data-add="roots">＋ 添加分享目录</button>
-<hr><h2>NovaEmby 与 CD2 的目录对应关系</h2>
-<p>使用 STRM 不需要挂载 CD2 原片。插件能读取本地 STRM，且其中的视频路径与密钥可见路径一致时，可留空。路径不同时，先保存分享目录，再点「查找对应目录」。若密钥将 /115/media 显示为 /，可把本地 STRM 根目录对应到 /。更换只读密钥、分享范围或映射后，请在好友页重新核对整库授权。</p>
+<hr><h2>分享目录</h2><p>选 / 将允许插件查找只读密钥可见的全部子目录。好友不能浏览目录。授权文件包含清单和秒传校验片段，每位好友每个文件累计最多 1 MiB。</p>
+<div id="roots">{{range .Roots}}{{template "rootRow" .}}{{else}}{{template "rootRow" ""}}{{end}}</div><button type="button" class="quiet" data-add="roots">{{template "icon" "plus"}}添加分享目录</button>
+<hr><h2>目录映射</h2>
+<p>NovaEmby 或 STRM 中的视频路径与 CD2 一致时留空。使用 STRM 无需挂载原片。</p>
+<details class="guide-help"><summary>路径不一致时怎么填</summary><p>先保存分享目录，再点“查找对应目录”。例如密钥将 /115/media 显示为 /，可把本地 STRM 根目录对应到 /。多条规则匹配时，最具体的目录优先。</p></details>
 <div id="rules">{{range .Rules}}{{template "ruleRow" .}}{{else}}{{template "ruleRow"}}{{end}}</div>
-<button type="button" class="quiet" data-add="rules">＋ 添加一组路径</button>
+<button type="button" class="quiet" data-add="rules">{{template "icon" "plus"}}添加一组路径</button>
 <button id="lookup-mapping" type="button" hx-post="{{base}}/infer" hx-target="#suggest" hx-swap="innerHTML" hx-request='{"timeout":8000}' hx-disabled-elt="this"><span>查找对应目录</span><span>正在查找对应目录…</span></button>
 <div id="suggest" role="status"></div>
-<div class="savebar"><small>多条规则都匹配时，优先使用最具体的目录。</small><button class="primary">保存目录设置</button></div>
+<div class="savebar"><small>更换只读密钥、分享范围或映射后，请在好友页重新核对整库授权。</small><button class="primary">保存目录设置</button></div>
 {{end}}<div id="storage-result">{{template "profileNotice" .}}</div>
 <template id="tpl-dirs">{{template "dirRow" (dirRow "" "")}}</template>
 <template id="tpl-roots">{{template "rootRow" ""}}</template>
@@ -70,7 +71,7 @@
 <form class="panel block" id="identity" method="post" hx-post="{{base}}/settings/profile" hx-target="this" hx-swap="outerHTML">
 {{with .Profile}}
 <input type="hidden" name="section" value="identity">
-<h2>{{template "icon" "server"}}主机信息</h2>
+<h2>主机信息</h2>
 <div class="host-fields">{{template "hostFields" .}}</div>
 <small>改名仅对新好友生效。外网地址更改后需重新配对。</small>
 <hr>
