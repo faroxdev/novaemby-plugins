@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/novaemby-plugins/tree/main/plugins/novamesh",
       "versions": [
         {
+          "version": "0.8.2",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/novaemby-plugins/releases/download/novamesh-v0.8.2/novamesh-0.8.2.zip",
+          "sha256": "0f35a4c5cb20663133fed9bd29556ed3f775e970a5283e2d2991d98b967a8cf3",
+          "size": 14429671,
+          "changelog": "请求好友秒传校验片段失败时，文件明细会标明失败发生在第几段、请求还是读取阶段，并区分取消、超时、域名解析失败、连接中断等原因。日志不输出好友地址或校验凭据。历史错误保留原文。",
+          "releasedAt": 1798699429
+        },
+        {
           "version": "0.8.1",
           "protocol": 1,
           "minServerVersion": "0.18.13",
