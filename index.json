@@ -5,10 +5,24 @@
     {
       "id": "novamesh",
       "name": "NovaMesh",
-      "description": "与好友对比电影、整剧和单集，按媒体库授权文件。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
+      "description": "按有效 STRM 补库，支持版本优选、多好友联合补集、追剧订阅和外挂字幕核对。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
       "author": "faroxdev",
       "homepage": "https://github.com/faroxdev/novaemby-plugins/tree/main/plugins/novamesh",
       "versions": [
+        {
+          "version": "0.9.0",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/novaemby-plugins/releases/download/novamesh-v0.9.0/novamesh-0.9.0.zip",
+          "sha256": "ac66c0cbabee95ddbca86a12a42ca0db6075ca1cefa7237944f6c084ed3ef32f",
+          "size": 14707840,
+          "changelog": "补库只列出有效 STRM 指向的视频，按双方允许的扩展名筛选。英文冒号仅在接收文件名中替换。双方升级后请刷新清单。\n\n新增按好友分别授权的外挂字幕分享和接收。视频核验后可同步同名字幕。转存页支持只读核对历史字幕，确认后按视频补传。可在文件目录设置中增删视频和字幕扩展名。\n\n新增版本优选、联合补集预览和追剧订阅。自动转存默认关闭，需逐剧确认。好友可分别设置片单与文件可见范围。\n\n转存页支持按提交分组、搜索、查看进度和冷却时间、清理已入库记录与导出脱敏诊断。修复年份冲突、画质筛选、批次计数、暂停续传和入库状态等问题。\n\n新增可选的定时同步单集缓存，手动刷新仍完整核对。优化文件进度落库及 CloudDrive2 目标核验。\n\n秒传允许预处理阶段从零偏移重新校验，并拦截连续顺序读取和普通上传。校验片段默认每位好友每个文件累计最多 1 MiB，分享方可按好友单独提高到 4 MiB。单部作品校验失败时保留进度，确认取消后继续下一部。",
+          "releasedAt": 1798703723
+        },
         {
           "version": "0.8.2",
           "protocol": 1,
