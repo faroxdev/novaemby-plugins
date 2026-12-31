@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/novaemby-plugins/tree/main/plugins/novamesh",
       "versions": [
         {
+          "version": "0.7.0",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/novaemby-plugins/releases/download/novamesh-v0.7.0/novamesh-0.7.0.zip",
+          "sha256": "2b5821fb3c5c3efea6eb2ab7d4686adfe10871573c0db521535959e5b10271d6",
+          "size": 14410724,
+          "changelog": "补库一次最多选择 500 部，后台自动分批转存。\n\n- 支持按筛选结果跨页选择，保留手动选定的好友来源和画质。每批最多 30 部，依次执行。任务页的重试核对仍为每次 30 部。\n- 保留同一作品下的所有好友来源。手机端收起筛选项，勾选后在底部核对已选内容、选择接收目录并提交。\n- 封面按可见范围加载，临时失败会自动重试，也可以在作品详情中手动重试。新增多部电影同目录、同名海报和 metadata 子目录识别。\n- 修复文件名中的数字被优先识别为画质的问题。\n\n建议双方都更新。好友端仅在 NovaEmby 缓存中可见、媒体目录中没有可读取图片的海报仍无法共享。",
+          "releasedAt": 1798696279
+        },
+        {
           "version": "0.6.0",
           "protocol": 1,
           "minServerVersion": "0.18.13",
