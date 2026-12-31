@@ -176,7 +176,7 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 	}
 	defer s.Close()
 	var ticket string
-	var reads int
+	var chain verifyChain
 	var preprocessing bool
 	for s.Receive() {
 		x := s.Msg()
@@ -186,8 +186,15 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 		switch v := x.Event.(type) {
 		case *pb.Event_Read:
 			read := v.Read
-			req := verifyRequest{File: f, Ticket: ticket, Offset: read.Offset, Length: read.Length}
-			if reason := req.readProblem(reads, read.Lazy, preprocessing); reason != "" {
+			reads := len(chain.Reads)
+			req := verifyRequest{File: f, Ticket: ticket, Offset: read.Offset, Length: read.Length, part: reads + 1}
+			reason := ""
+			if reads > 0 && !preprocessing {
+				reason = "后续读取时尚未收到预处理状态"
+			} else {
+				reason = chain.accept(req)
+			}
+			if reason != "" {
 				// Log only protocol metadata. Never serialize the request or the ticket.
 				log.Printf("CD2 拒绝校验读取 reason=%s read=%d offset=%d length=%d size=%d lazy=%t preprocessing=%t",
 					reason, reads+1, req.Offset, req.Length, f.Size, read.Lazy, preprocessing)
@@ -204,13 +211,12 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 				return errors.New("好友返回的校验片段不完整")
 			}
 			ack, err := unary[pb.ReadData, pb.ReadAck](ctx, d, "RemoteReadData", &pb.ReadData{
-				Id: id, Offset: read.Offset, Length: read.Length, Lazy: true, Data: data, Last: true,
+				Id: id, Offset: read.Offset, Length: read.Length, Lazy: read.Lazy, Data: data, Last: true,
 			})
 			if err != nil || !ack.Success || ack.Received != read.Length || !ack.Last {
 				return errors.New("CD2 未完整确认校验片段")
 			}
 			ticket = next
-			reads++
 		case *pb.Event_Hash:
 			if v.Hash.Kind != 2 || v.Hash.Block != nil {
 				return errors.New("CD2 要求额外的文件摘要，已停止")
@@ -226,6 +232,7 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 			case 1:
 				preprocessing = true
 			case 0, 7:
+				preprocessing = false
 				continue
 			case 3:
 				return errors.New("CD2 转入普通上传，已取消")

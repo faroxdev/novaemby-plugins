@@ -333,6 +333,9 @@ func (a *meshApp) serve(h *sdk.Host, r *sdk.Request) *sdk.Response {
 			return sdk.Status(401)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
+		if p == "/v1/verify" && r.Header.Get(chainHeader) == "1" {
+			req.Header.Set(chainHeader, "1")
+		}
 	}
 	w := httptest.NewRecorder()
 	// Templates can write leading whitespace before the first HTML tag.

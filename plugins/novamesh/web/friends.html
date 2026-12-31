@@ -58,7 +58,7 @@
 <div class="row-actions"><small>{{$info.Status}}</small>
 {{if $p.URL}}<a href="{{base}}/?peer={{$name}}">{{if $info.Compared}}本机缺少 {{count $info.Mine}} 部{{else}}查看补库{{end}}</a>{{if $info.Compared}}<small>好友缺少 {{count $info.Theirs}} 部</small>{{end}}
 <button class="compact" hx-post="{{base}}/peer-sync?peer={{$name}}" hx-target="#friends" hx-disabled-elt="this"><span class="idle">同步好友</span><span class="htmx-indicator">正在同步…</span></button>{{end}}</div>
-<details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
+<details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.ExtendedVerification}}校验 4 MiB · {{end}} {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
 <form class="policy" method="post" hx-post="{{base}}/share/policy" hx-target="find .policy-result">
 <input type="hidden" name="peer" value="{{$name}}">
 <input type="hidden" name="policyKey" value="{{$info.PolicyKey}}">
@@ -68,14 +68,17 @@
 {{if $info.FileStatus}}<p class="notice">{{$info.FileStatus}}</p>{{end}}
 {{if $info.Suspended}}<p class="notice">分享连接或目录已变化。请核对设置，重新勾选并保存。</p>{{end}}
 {{if $info.CanGrant}}
-<small>允许 {{$name}} 获取所选库中现有和以后同步的视频文件名、大小和 SHA1。整库和单部授权都包含秒传校验片段，每位好友每个文件累计最多 1 MiB。取消勾选并保存即可撤销整库授权，单独授权仍保留。</small>
+<small>允许 {{$name}} 获取所选库中现有和以后同步的视频文件名、大小和 SHA1。整库和单部文件授权都包含秒传校验片段。取消勾选并保存即可撤销整库授权，单独授权仍保留。</small>
 <div class="grant-grid">{{range $id:=$info.LibraryIDs}}
 <label class="clear"><input type="checkbox" name="fileLibrary" value="{{$id}}" {{if $info.Granted $id}}checked{{end}}><span data-library-id="{{$id}}">媒体库 {{$id}}</span></label>{{end}}</div>
 {{else if not $info.LibraryIDs}}<a href="{{base}}/settings#nova">先选择参与比对的媒体库</a>
 {{else}}<a href="{{base}}/settings#storage">先配置 CD2 只读连接和分享目录</a>{{end}}
 </fieldset>
 {{end}}
-{{if $info.CanShare}}<label class="clear"><input type="checkbox" name="episodes" {{if $info.Episodes}}checked{{end}}>让这位好友查看我的季号和集号，方便比对缺集（需先开启「按单集比对」）</label>{{end}}
+{{if $info.CanShare}}
+<label class="clear"><input type="checkbox" name="extendedVerification" value="on" autocomplete="off" {{if $info.ExtendedVerification}}checked{{end}}>允许 {{$name}} 对大于 4 MiB 的授权文件累计读取最多 4 MiB 校验片段</label>
+<small>默认每位好友每个文件累计 1 MiB。片段是真实文件内容，对方可保存。开关适用于该好友已有及今后的文件授权，单独开启不会授权文件。关闭后恢复默认上限，已用额度保留。</small>
+<label class="clear"><input type="checkbox" name="episodes" {{if $info.Episodes}}checked{{end}}>让这位好友查看我的季号和集号，方便比对缺集（需先开启「按单集比对」）</label>{{end}}
 {{if $info.CanShare}}<label class="clear"><input type="checkbox" name="posters" {{if $info.Posters}}checked{{end}}>允许这位好友查看所选库的海报缩略图</label>{{end}}
 {{template "defaults" $info}}<div class="policy-result" role="status"></div><button class="compact primary">保存权限与偏好</button>
 </form>

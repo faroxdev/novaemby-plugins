@@ -20,12 +20,13 @@ type Share struct {
 	Digest, Quality string
 }
 type Policy struct {
-	Shares            map[string]Share
-	FileLibraries     []string `json:",omitempty"`
-	FileScope         string   `json:",omitempty"`
-	Revision          string   `json:",omitempty"`
-	Episodes, Posters bool
-	Movie, TV         string
+	ExtendedVerification bool `json:",omitempty"`
+	Shares               map[string]Share
+	FileLibraries        []string `json:",omitempty"`
+	FileScope            string   `json:",omitempty"`
+	Revision             string   `json:",omitempty"`
+	Episodes, Posters    bool
+	Movie, TV            string
 }
 type Profile struct {
 	ServerID         string   `json:",omitempty"`

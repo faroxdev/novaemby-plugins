@@ -51,7 +51,7 @@
 <div id="dirs">{{range $k,$v:=.Dirs}}{{template "dirRow" (dirRow $k $v)}}{{else}}{{template "dirRow" (dirRow "" "")}}{{end}}</div>
 <button type="button" class="quiet" data-add="dirs">{{template "icon" "plus"}}添加接收目录</button>
 {{template "defaults" .}}
-<hr><h2>分享目录</h2><p>选 / 将允许插件查找只读密钥可见的全部子目录。好友不能浏览目录。授权文件包含清单和秒传校验片段，每位好友每个文件累计最多 1 MiB。</p>
+<hr><h2>分享目录</h2><p>选 / 将允许插件查找只读密钥可见的全部子目录。好友不能浏览目录。授权文件包含清单和秒传校验片段，每位好友每个文件默认累计最多 1 MiB，可在好友页单独提高到 4 MiB。</p>
 <div id="roots">{{range .Roots}}{{template "rootRow" .}}{{else}}{{template "rootRow" ""}}{{end}}</div><button type="button" class="quiet" data-add="roots">{{template "icon" "plus"}}添加分享目录</button>
 <hr><h2>目录映射</h2>
 <p>NovaEmby 或 STRM 中的视频路径与 CD2 一致时留空。使用 STRM 无需挂载原片。</p>

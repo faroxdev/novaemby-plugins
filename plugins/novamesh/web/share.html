@@ -14,11 +14,11 @@
 {{end}}
 {{define "sourceRow"}}<div class="dirrow"><div class="picker"><input name="source" value="{{.}}" aria-label="分享目录" placeholder="/网盘/剧集/作品/Season 01"><button type="button" data-pick="read">浏览</button></div><button type="button" class="quiet square" data-delete aria-label="移除">{{template "icon" "x"}}</button></div>{{end}}
 {{define "grant"}}
-<form class="preview" hx-post="{{base}}/share/grant" hx-target="#review" hx-confirm="确认向此好友开放清单内所有文件的名称、大小、SHA1 和秒传校验片段（每个文件累计最多 1 MiB）？" method="post">
+<form class="preview" hx-post="{{base}}/share/grant" hx-target="#review" hx-confirm="确认向此好友开放清单内所有文件的名称、大小、SHA1 和秒传校验片段（每个文件累计最多 {{.VerificationMiB}} MiB）？" method="post">
 <input type="hidden" name="peer" value="{{.Peer}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="formKey" value="{{.FormKey}}"><input type="hidden" name="seal" value="{{.Seal}}">
 {{range .Dirs}}<input type="hidden" name="source" value="{{.}}">{{end}}
 <ul>{{range .Files}}<li><span>{{.Name}}</span><code>{{size .Size}}</code></li>{{end}}</ul>
-<p>向 {{.Peer}} 分享这 {{len .Files}} 个文件的名称、大小、SHA1 和秒传校验片段（每个文件累计最多 1 MiB）。内容变化后需重新授权。</p>
+<p>向 {{.Peer}} 分享这 {{len .Files}} 个文件的名称、大小、SHA1 和秒传校验片段（每个文件累计最多 {{.VerificationMiB}} MiB）。内容变化后需重新授权。</p>
 <button class="primary">确认授权</button>
 </form>{{end}}
 {{define "revoke"}}<form method="post" hx-post="{{base}}/share/revoke" hx-target="#action" hx-confirm="确认撤销这部作品的单独授权？如果还有整库授权，好友仍能读取库内匹配文件。">

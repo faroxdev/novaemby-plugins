@@ -157,6 +157,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid verification", http.StatusBadRequest)
 			return
 		}
+		req.chain = r.Header.Get(chainHeader) == "1"
 		id = req.ID
 		locations = make(map[Video]string)
 	}
@@ -223,7 +224,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		revision := fingerprint([]any{version, pol.Revision, own.Updated, file})
-		ticket, ok := n.tasks.reservePiece(r.Context(), policyID(name, peer), revision, req)
+		ticket, ok := n.tasks.reservePiece(r.Context(), policyID(name, peer), revision, req, pol)
 		if !ok {
 			http.Error(w, "verification expired or exhausted", http.StatusTooManyRequests)
 			return
@@ -248,6 +249,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 }
 
 type shareView struct {
+	VerificationMiB               int
 	Peer, ID, Name, Seal, FormKey string
 	Dirs, Local                   []string
 	Files                         []Video
@@ -274,7 +276,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 		result(w, "这个好友没有访问本机的权限")
 		return
 	}
-	scope := fingerprint([]any{policyID(name, p), binding, id, pol.Shares[id]})
+	scope := fingerprint([]any{policyID(name, p), binding, id, pol.Revision, pol.Shares[id]})
 	if op == "revoke" || op == "policy" {
 		n.mu.Lock()
 		if n.cfg.Peers[name] != p {
@@ -309,7 +311,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 		result(w, "请先在设置中配置 CD2 只读密钥和允许分享的范围")
 		return
 	}
-	v := shareView{Peer: name, ID: id, Name: title.Name, FormKey: scope, Local: l.paths[id]}
+	v := shareView{VerificationMiB: pol.VerificationMiB(), Peer: name, ID: id, Name: title.Name, FormKey: scope, Local: l.paths[id]}
 	if op == "open" {
 		v.Dirs = suggestedDirs(prof, v.Local)
 		if old, ok := pol.Shares[id]; ok {
@@ -354,7 +356,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	updated := n.cfg.policy(name)
-	if n.cfg.Peers[name] != p || version != n.receiverVersion || l.Updated != n.own.Updated || fingerprint(updated.Shares[id]) != fingerprint(pol.Shares[id]) {
+	if n.cfg.Peers[name] != p || version != n.receiverVersion || l.Updated != n.own.Updated || updated.Revision != pol.Revision || fingerprint(updated.Shares[id]) != fingerprint(pol.Shares[id]) {
 		result(w, "授权条件已变化，请重新核对")
 		return
 	}

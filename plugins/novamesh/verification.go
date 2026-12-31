@@ -21,7 +21,6 @@ import (
 
 const (
 	verifyPrefix = 128 << 10
-	verifyLimit  = 1 << 20
 	verifyHeader = "NovaMesh-Verify"
 )
 
@@ -32,20 +31,20 @@ type verifyRequest struct {
 	File           Video
 	Ticket         string
 	Offset, Length uint64
+	chain          bool
+	part           int
 }
 
-// Only the two bounded lazy reads observed during 115 preprocessing. Never
-// allow an entire file, a third read, or a general-purpose Range proxy.
 func (q verifyRequest) allowed() bool { return q.rangeProblem() == "" }
 
 func (q verifyRequest) rangeProblem() string {
 	switch {
-	case q.File.Size <= verifyLimit:
+	case q.File.Size <= verifyPiece:
 		return "文件不大于 1 MiB"
 	case q.Length == 0:
 		return "读取长度为零"
-	case q.Length > verifyLimit-verifyPrefix:
-		return "单段超过 896 KiB"
+	case q.Length > verifyPiece:
+		return "单段超过 1 MiB"
 	case q.Offset > uint64(q.File.Size)-q.Length:
 		return "读取范围超出文件末尾"
 	case q.Ticket == "":
@@ -53,24 +52,9 @@ func (q verifyRequest) rangeProblem() string {
 			return "首段必须从文件开头读取 128 KiB"
 		}
 	case !validKey(q.Ticket):
-		return "第二段校验凭据无效"
-	case q.Offset == 0:
-		return "第二段偏移量不能为零"
+		return "校验凭据无效"
 	}
 	return ""
-}
-
-func (q verifyRequest) readProblem(reads int, lazy, preprocessing bool) string {
-	switch {
-	case !lazy:
-		return "请求不是延迟读取"
-	case reads >= 2:
-		return "每次秒传最多读取两段"
-	case reads == 1 && !preprocessing:
-		return "请求第二段时尚未收到预处理状态"
-	default:
-		return q.rangeProblem()
-	}
 }
 
 type pieceFetcher func(context.Context, verifyRequest) ([]byte, string, error)
@@ -97,8 +81,8 @@ func verificationNetworkError(q verifyRequest, stage string, err error) error {
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
 		reason = "网络不可达"
 	}
-	part := 1
-	if q.Ticket != "" {
+	part := max(1, q.part)
+	if q.part == 0 && q.Ticket != "" {
 		part = 2
 	}
 	log.Printf("好友校验片段 stage=%s reason=%s read=%d offset=%d length=%d", stage, reason, part, q.Offset, q.Length)
@@ -123,6 +107,7 @@ func (n *node) fetchVerification(v Preview) pieceFetcher {
 			return nil, "", invalid
 		}
 		setPeerToken(r, v.source.token)
+		r.Header.Set(chainHeader, "1")
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept-Encoding", "identity")
 		res, err := client.Do(r)
@@ -132,8 +117,10 @@ func (n *node) fetchVerification(v Preview) pieceFetcher {
 		defer res.Body.Close()
 		switch res.StatusCode {
 		case http.StatusOK:
+		case http.StatusBadRequest:
+			return nil, "", errors.New("好友端拒绝校验范围，请确认双方已升级到支持多段校验的版本")
 		case http.StatusTooManyRequests:
-			return nil, "", errors.New("好友端校验额度不足或校验已失效，已停止")
+			return nil, "", errors.New("好友端校验额度不足或凭据失效，请核对授权。默认每个文件累计 1 MiB")
 		case http.StatusServiceUnavailable:
 			return nil, "", errors.New("好友端忙或文件清单已变化，请稍后重新核对")
 		case http.StatusBadGateway:
@@ -143,7 +130,7 @@ func (n *node) fetchVerification(v Preview) pieceFetcher {
 		}
 		ticket := res.Header.Get(verifyHeader)
 		if res.Header.Get("Content-Type") != "application/octet-stream" || res.Header.Get("Content-Encoding") != "" ||
-			q.Ticket == "" && !validKey(ticket) || q.Ticket != "" && ticket != "" {
+			(q.Ticket == "" || ticket != "") && !validKey(ticket) {
 			return nil, "", errors.New("好友校验响应无效")
 		}
 		data, err := io.ReadAll(io.LimitReader(res.Body, int64(q.Length)+1))
@@ -159,34 +146,53 @@ func (n *node) fetchVerification(v Preview) pieceFetcher {
 
 // Charge before reading. The durable counter is shared across attempts,
 // aliases, library rescans and permission edits for this pairing and content.
-// Only a returned prefix issues a short-lived ticket for one further range.
-func (s *taskStore) reservePiece(ctx context.Context, pairing, revision string, q verifyRequest) (string, bool) {
+// Every accepted range consumes its ticket. The conditional update prevents replay.
+func (s *taskStore) reservePiece(ctx context.Context, pairing, revision string, q verifyRequest, policy Policy) (string, bool) {
 	if s.db == nil || !q.allowed() {
 		return "", false
 	}
+	budget := min(q.budget(), uint64(policy.VerificationMiB())<<20)
 	file := fingerprint([]string{pairing, q.File.SHA1})
 	bind := func(ticket string) string { return fingerprint([]any{revision, q.ID, q.File, ticket}) }
 	now := time.Now().Unix()
+	var chain verifyChain
+	var previous string
+	if q.Ticket != "" {
+		err := s.db.QueryRowContext(ctx, "SELECT ticket FROM verification_usage WHERE file=? AND expires>?", file, now).Scan(&previous)
+		if err != nil || json.Unmarshal([]byte(previous), &chain) != nil || chain.Binding != bind(q.Ticket) {
+			return "", false
+		}
+	}
+	if chain.accept(q) != "" {
+		return "", false
+	}
+	ticket, stored := "", ""
+	if len(chain.Reads) < verifyReads && (q.Ticket == "" || q.chain) {
+		ticket = key()
+		chain.Binding = bind(ticket)
+		raw, err := json.Marshal(chain)
+		if err != nil {
+			return "", false
+		}
+		stored = string(raw)
+	}
 	if q.Ticket == "" {
-		ticket := key()
-		r, err := s.db.ExecContext(ctx, `
-			INSERT INTO verification_usage(file,used,ticket,expires) VALUES(?,?,?,?)
+		r, err := s.db.ExecContext(ctx, `INSERT INTO verification_usage(file,used,ticket,expires) VALUES(?,?,?,?)
 			ON CONFLICT(file) DO UPDATE SET used=used+excluded.used,ticket=excluded.ticket,expires=excluded.expires
-			WHERE used+excluded.used<=?`, file, q.Length, bind(ticket), now+90, verifyLimit)
+			WHERE used+excluded.used<=?`, file, q.Length, stored, now+90, budget)
 		if err != nil {
 			return "", false
 		}
 		rows, err := r.RowsAffected()
 		return ticket, err == nil && rows == 1
 	}
-	r, err := s.db.ExecContext(ctx, `
-		UPDATE verification_usage SET used=used+?,ticket='',expires=0
-		WHERE file=? AND ticket=? AND expires>? AND used+?<=?`, q.Length, file, bind(q.Ticket), now, q.Length, verifyLimit)
+	r, err := s.db.ExecContext(ctx, `UPDATE verification_usage SET used=used+?,ticket=?
+		WHERE file=? AND ticket=? AND expires>? AND used+?<=?`, q.Length, stored, file, previous, now, q.Length, budget)
 	if err != nil {
 		return "", false
 	}
 	rows, err := r.RowsAffected()
-	return "", err == nil && rows == 1
+	return ticket, err == nil && rows == 1
 }
 
 type pieceReader interface {

@@ -101,7 +101,7 @@ func TestVerificationNeedsCurrentGrant(t *testing.T) {
 	bad.Ticket = key()
 	call("bob", bad, 400)
 	bad = req
-	bad.File.Size = verifyLimit
+	bad.File.Size = verifyPiece
 	call("bob", bad, 400)
 	n.cfg.CD2Read.token = key()
 	call("bob", req, 404)
@@ -166,25 +166,26 @@ func TestVerificationBudget(t *testing.T) {
 	}
 	t.Cleanup(func() { s.db.Close() })
 	q := verifyRequest{File: Video{"one.mkv", 3 << 30, file.SHA1}, ID: "movie/1", Length: verifyPrefix}
-	ticket, ok := s.reservePiece(t.Context(), "pair", "rev", q)
+	extended := Policy{ExtendedVerification: true}
+	ticket, ok := s.reservePiece(t.Context(), "pair", "rev", q, extended)
 	if !ok {
 		t.Fatal("initial reservation")
 	}
 	second := q
 	second.Ticket = ticket
 	second.Offset = 1 << 30
-	second.Length = verifyLimit - verifyPrefix
-	if _, ok := s.reservePiece(t.Context(), "pair", "rev2", second); ok {
+	second.Length = verifyPiece
+	if _, ok := s.reservePiece(t.Context(), "pair", "rev2", second, extended); ok {
 		t.Fatal("stale authorization")
 	}
-	if _, ok := s.reservePiece(t.Context(), "other", "rev", second); ok {
+	if _, ok := s.reservePiece(t.Context(), "other", "rev", second, extended); ok {
 		t.Fatal("cross-peer ticket")
 	}
 	var wg sync.WaitGroup
 	var allowed atomic.Int32
 	for range 10 {
 		wg.Go(func() {
-			if _, ok := s.reservePiece(t.Context(), "pair", "rev", second); ok {
+			if _, ok := s.reservePiece(t.Context(), "pair", "rev", second, extended); ok {
 				allowed.Add(1)
 			}
 		})
@@ -197,12 +198,25 @@ func TestVerificationBudget(t *testing.T) {
 	if err := s.open(db); err != nil {
 		t.Fatal(err)
 	}
+	for i := 0; i < 3; i++ {
+		ticket, ok = s.reservePiece(t.Context(), "pair", "rev", q, extended)
+		if !ok {
+			t.Fatal("prefix overcharged")
+		}
+		second.Ticket = ticket
+		if i == 2 {
+			second.Length = verifyPiece - 4*verifyPrefix
+		}
+		if _, ok = s.reservePiece(t.Context(), "pair", "rev", second, extended); !ok {
+			t.Fatal("range overcharged")
+		}
+	}
 	q.File.Name = "renamed.mkv"
 	q.ID = "movie/22"
-	if _, ok := s.reservePiece(t.Context(), "pair", "new", q); ok {
+	if _, ok := s.reservePiece(t.Context(), "pair", "new", q, extended); ok {
 		t.Fatal("budget reset on restart, rename or policy edit")
 	}
-	ticket, ok = s.reservePiece(t.Context(), "other", "rev", q)
+	ticket, ok = s.reservePiece(t.Context(), "other", "rev", q, extended)
 	if !ok {
 		t.Fatal("independent grant blocked")
 	}
@@ -211,7 +225,7 @@ func TestVerificationBudget(t *testing.T) {
 	}
 	q.Ticket = ticket
 	q.Offset = 1 << 30
-	if _, ok := s.reservePiece(t.Context(), "other", "rev", q); ok {
+	if _, ok := s.reservePiece(t.Context(), "other", "rev", q, extended); ok {
 		t.Fatal("expired ticket")
 	}
 }
@@ -287,7 +301,7 @@ func TestCD2VerificationSequence(t *testing.T) {
 					stream.Send(&pb.Event{Id: "task", Event: &pb.Event_Status{Status: &pb.Status{State: code}}})
 				}
 				read := func(offset, length uint64) {
-					stream.Send(&pb.Event{Id: "task", Event: &pb.Event_Read{Read: &pb.Read{Offset: offset, Length: length, Lazy: mode != "nonlazy"}}})
+					stream.Send(&pb.Event{Id: "task", Event: &pb.Event_Read{Read: &pb.Read{Offset: offset, Length: length, Lazy: !(mode == "nonlazy" && length == verifyPiece)}}})
 				}
 				read(0, verifyPrefix)
 				if mode == "transfer" {
@@ -297,11 +311,15 @@ func TestCD2VerificationSequence(t *testing.T) {
 					status(1)
 				}
 				if mode == "oversize" {
-					read(400000, verifyLimit)
+					read(400000, verifyPiece+1)
 				}
-				read(96<<20, 192<<10)
+				if mode == "nonlazy" {
+					read(0, verifyPiece)
+				} else {
+					read(96<<20, 192<<10)
+				}
 				if mode == "third" {
-					read(500000, 1024)
+					read((96<<20)+(192<<10), 1024)
 				}
 				status(5)
 				return nil
@@ -309,7 +327,7 @@ func TestCD2VerificationSequence(t *testing.T) {
 			mux.Handle(service+"RemoteReadData", connect.NewUnaryHandler(service+"RemoteReadData", func(_ context.Context, r *connect.Request[pb.ReadData]) (*connect.Response[pb.ReadAck], error) {
 				index := count.Add(1)
 				m := r.Msg
-				if m.Id != "task" || !m.Last || !m.Lazy || len(m.Data) != int(m.Length) || m.Data[0] != 42 || index == 1 && (m.Offset != 0 || m.Length != verifyPrefix) || index == 2 && (m.Offset != 96<<20 || m.Length != 192<<10) {
+				if m.Id != "task" || !m.Last || m.Lazy != !(mode == "nonlazy" && index == 2) || len(m.Data) != int(m.Length) || m.Data[0] != 42 || index == 1 && (m.Offset != 0 || m.Length != verifyPrefix) || index == 2 && (mode == "nonlazy" && (m.Offset != 0 || m.Length != verifyPiece) || mode != "nonlazy" && (m.Offset != 96<<20 || m.Length != 192<<10)) {
 					t.Error("wrong piece")
 				}
 				ack := &pb.ReadAck{Success: true, Received: m.Length, Last: true}
@@ -332,23 +350,22 @@ func TestCD2VerificationSequence(t *testing.T) {
 					t.Error("invalid request")
 				}
 				next := ""
-				if calls == 1 {
+				if calls == 1 || mode == "third" {
 					next = ticket
 				}
 				return bytes.Repeat([]byte{42}, int(q.Length)), next, nil
 			})
-			want := map[string]int32{"ok": 2, "third": 2, "oversize": 1, "missing-stage": 1, "transfer": 1, "bad-ack": 1}[mode]
+			want := map[string]int32{"ok": 2, "nonlazy": 2, "third": 2, "oversize": 1, "missing-stage": 1, "transfer": 1, "bad-ack": 1}[mode]
 			reason := map[string]string{
-				"nonlazy":       "请求不是延迟读取",
-				"oversize":      "单段超过 896 KiB",
-				"third":         "每次秒传最多读取两段",
+				"oversize":      "单段超过 1 MiB",
+				"third":         "检测到连续顺序读取",
 				"missing-stage": "尚未收到预处理状态",
 			}[mode]
 			if reason != "" {
 				if err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(err.Error(), ticket) {
 					t.Fatalf("unexpected diagnostic: %v", err)
 				}
-				if mode == "oversize" && !strings.Contains(err.Error(), "第 2 次读取，偏移 400000 字节，长度 1048576 字节") {
+				if mode == "oversize" && !strings.Contains(err.Error(), "第 2 次读取，偏移 400000 字节，长度 1048577 字节") {
 					t.Fatalf("missing range: %v", err)
 				}
 			}
@@ -356,10 +373,10 @@ func TestCD2VerificationSequence(t *testing.T) {
 			if mode == "unapproved" {
 				wantCalls = 1
 			}
-			if mode == "ok" {
+			if mode == "ok" || mode == "nonlazy" {
 				wantCancels = 0
 			}
-			if count.Load() != want || calls != wantCalls || (err == nil) != (mode == "ok") || cancel.Load() != wantCancels {
+			if count.Load() != want || calls != wantCalls || (err == nil) != (mode == "ok" || mode == "nonlazy") || cancel.Load() != wantCancels {
 				t.Fatalf("fetch=%d sent=%d cancel=%d err=%v", calls, count.Load(), cancel.Load(), err)
 			}
 		})
@@ -372,7 +389,7 @@ func TestVerificationPeerTransport(t *testing.T) {
 	f := Video{"sample.mkv", 4 << 30, file.SHA1}
 	d.tree["/share"] = []*pb.Entry{fixtureEntry(f)}
 	n.source = &verifyingDrive{fixtureDrive: d}
-	if err := n.cfg.setPolicy("bob", Policy{Shares: map[string]Share{"movie/11": {Dirs: []string{"/share"}, Digest: fingerprint([]Video{f})}}}); err != nil {
+	if err := n.cfg.setPolicy("bob", Policy{ExtendedVerification: true, Shares: map[string]Share{"movie/11": {Dirs: []string{"/share"}, Digest: fingerprint([]Video{f})}}}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -405,13 +422,17 @@ func TestVerificationPeerTransport(t *testing.T) {
 	if err != nil || len(data) != verifyPrefix || !validKey(ticket) {
 		t.Fatal("prefix", err)
 	}
-	req.Offset, req.Length, req.Ticket = 12000000, verifyLimit-verifyPrefix, ticket
+	req.Offset, req.Length, req.Ticket = 12000000, verifyPiece, ticket
 	data, next, err := fetch(t.Context(), req)
-	if err != nil || len(data) != int(req.Length) || next != "" {
+	if err != nil || len(data) != int(req.Length) || !validKey(next) {
 		t.Fatal("verification", err)
 	}
 	if _, _, err := fetch(t.Context(), req); err == nil {
 		t.Fatal("ticket replayed")
+	}
+	req.Offset, req.Length, req.Ticket = 0, verifyPiece, next
+	if data, next, err = fetch(t.Context(), req); err != nil || len(data) != verifyPiece || !validKey(next) {
+		t.Fatal("third segment", err)
 	}
 	delete(b.cfg.Peers, "alice")
 	if _, _, err := fetch(t.Context(), verifyRequest{File: f, Length: verifyPrefix}); err == nil {

@@ -364,11 +364,16 @@ document.addEventListener("htmx:afterSwap", ({target}) => {
 document.addEventListener("htmx:confirm", event => {
   const form = event.detail.elt;
   if (!form.matches("form.policy")) return;
-  const added = [...form.querySelectorAll('[name="fileLibrary"]:checked')].filter(input => !input.defaultChecked);
-  if (!added.length) return;
+  const added = field => [...form.querySelectorAll("[name=" + field + "]:checked")].filter(input => !input.defaultChecked)
+    .map(input => input.parentElement.textContent.trim()).join("、");
+  const changes = [];
+  const extended = form.elements.extendedVerification;
+  if (extended?.checked && !extended.defaultChecked) changes.push("将此好友现有及今后的大文件校验额度从每个文件 1 MiB 提高到 4 MiB。对方可以保存这些真实文件片段。");
+  const files = added("fileLibrary");
+  if (files) changes.push("开放以下库现有及今后同步的视频文件名、大小、SHA1 和秒传校验片段（每个文件累计最多 " + (extended?.checked ? 4 : 1) + " MiB）\n" + files);
+  if (!changes.length) return;
   event.preventDefault();
-  const names = added.map(input => input.parentElement.textContent.trim()).join("、");
-  if (window.confirm("允许 " + form.elements.peer.value + " 获取以下库现有及今后同步的视频文件名、大小、SHA1 和秒传校验片段（每个文件累计最多 1 MiB）？\n" + names)) {
+  if (window.confirm("确认向 " + form.elements.peer.value + " 扩大分享范围？\n" + changes.join("\n"))) {
     event.detail.issueRequest(true);
   }
 });
