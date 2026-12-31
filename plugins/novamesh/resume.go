@@ -37,7 +37,7 @@ func submissions(sorted []Job) []submission {
 	for i := 0; i < len(sorted); {
 		first := sorted[i]
 		k := i + 1
-		for k < len(sorted) && k-i < (selectionLimit+batchLimit-1)/batchLimit && sorted[k-1].Created.Sub(sorted[k].Created) == time.Nanosecond {
+		for k < len(sorted) && ((first.Submission != "" && sorted[k].Submission == first.Submission) || (first.Submission == "" && k-i < (selectionLimit+batchLimit-1)/batchLimit && sorted[k].Submission == "" && sorted[k-1].Created.Sub(sorted[k].Created) == time.Nanosecond)) {
 			k++
 		}
 		g := submission{Key: first.Key, Created: first.Created, jobs: sorted[i:k]}
@@ -127,16 +127,19 @@ func (n *node) resumeSubmission(ctx context.Context, key, version string) (int, 
 		for i := range j.Works {
 			w := &j.Works[i]
 			w.Resume = false
+			w.overflow = false
+			w.RetryAt = time.Time{}
 			if !w.resumable() || skip[w.ID] {
 				continue
 			}
-			v, err := n.transferPlan(ctx, w.ID, w.Peer, false)
+			v, err := n.buildPlan(ctx, w.ID, w.Peer, false, w.Quality, w.Rule)
 			if err != nil || v.Name != w.Name || v.Dirs[w.Label] != w.Dir || !browseDir(w.Dir) {
 				continue
 			}
 			skip[w.ID] = true
 			w.QueueScope = v.binding
 			w.Resume = true
+			w.Deferrals = 0
 			w.Problem = ""
 			w.Files = slices.Clone(w.Files)
 			count++
@@ -144,6 +147,7 @@ func (n *node) resumeSubmission(ctx context.Context, key, version string) (int, 
 		}
 		if selected {
 			j.Resuming = true
+			j.Deferred = false
 			j.State = "排队中"
 			j.Message = ""
 			j.Updated = time.Now()

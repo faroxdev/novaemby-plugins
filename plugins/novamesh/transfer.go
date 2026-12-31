@@ -13,13 +13,15 @@ import (
 )
 
 type Preview struct {
+	owners                                             map[Video]string
+	senders                                            map[string]*Peer
 	ID, Name, Peer, Digest, Default, Quality, Previous string
 	Files, Held                                        []Video
 	Total                                              int64
 	Dirs                                               map[string]string
 	Existing                                           map[string]bool
 	FileIndex                                          []int
-	binding                                            string
+	binding, raw                                       string
 	source                                             *Peer
 }
 
@@ -28,6 +30,10 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 }
 
 func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) (Preview, error) {
+	return n.sourcePlan(ctx, id, peer, resolve, false)
+}
+
+func (n *node) sourcePlan(ctx context.Context, id, peer string, resolve, joint bool) (Preview, error) {
 	n.mu.RLock()
 	l, b, p := n.own, n.peers[peer], n.cfg.Peers[peer]
 	t, ok := b.Titles[id]
@@ -35,25 +41,33 @@ func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) 
 	extra, arrived := n.arrivals[id]
 	have := mergeEpisodes(l.Episodes[id], extra)
 	exists = exists || arrived
-	blocked := n.status[peer] != "" || n.receiver == nil || n.status[n.cfg.Name] != "" || stale(l) || stale(b) || len(l.Titles) == 0 || p == nil || p.URL == "" || !ok || !b.Offers[id] || !validID.MatchString(id) || conflict(local, t)
+	blocked := n.cfg.prefs.Hidden[id] != "" || n.status[peer] != "" || n.receiver == nil || n.status[n.cfg.Name] != "" || stale(l) || stale(b) || len(l.Titles) == 0 || p == nil || p.URL == "" || !ok || !b.Offers[id] || !validID.MatchString(id) || conflict(local, t)
+	var others []Library
 	for _, other := range n.peers {
-		if conflict(other.Titles[id], t) {
-			blocked = true
-		}
+		others = append(others, other)
 	}
+	conflictYear := yearConflict(l, others, id)
 	pref := n.cfg.policy(peer)
 	label := cmp.Or(pref.Movie, n.cfg.prefs.Movie)
 	if strings.HasPrefix(id, "tv/") {
 		label = cmp.Or(pref.TV, n.cfg.prefs.TV)
 	}
 	v := Preview{ID: id, Name: t.Name, Peer: peer, Dirs: n.cfg.Destinations, Default: label, source: p}
+	if v.Default == "" && len(v.Dirs) == 1 {
+		for key := range v.Dirs {
+			v.Default = key
+		}
+	}
 	version := n.receiverVersion
 	host, ids := n.hostCatalog, n.cfg.prefs.LibraryIDs
 	formats := n.cfg.prefs.Videos()
 	scope := n.binding(localSource)
 	n.mu.RUnlock()
-	if arrived && len(diffEpisodes(have, b.Episodes[id])) == 0 {
+	if !joint && arrived && len(diffEpisodes(have, b.Episodes[id])) == 0 {
 		return v, errors.New("作品已入库或已无缺集，请刷新差异")
+	}
+	if conflictYear {
+		return v, errors.New("好友片单年份冲突，请核对各来源的 TMDB 编号与年份")
 	}
 	if blocked {
 		return Preview{}, errors.New("请检查接收设置、片单时效、年份与对方授权")
@@ -79,14 +93,16 @@ func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) 
 	if err := validateFormats(v.Files, formats); err != nil {
 		return v, err
 	}
-	if err := v.classifyFiles(have, b.Episodes[id], exists); err != nil {
+	ordered(v.Files)
+	v.raw = fingerprint([]any{v.Files, v.binding, v.Dirs})
+	if err := v.classifyFiles(have, b.Episodes[id], exists); err != nil && !(joint && errors.Is(err, errNoGaps)) {
 		return v, err
 	}
 	ordered(v.Files)
 	for _, f := range v.Files {
 		v.Total += f.Size
 	}
-	v.Digest = fingerprint([]any{v.Files, version, scope, id, policyID(peer, p), v.Dirs})
+	v.Digest = fingerprint([]any{v.raw, v.Files})
 	return v, nil
 }
 func result(w http.ResponseWriter, msg string) { render(w, "message", msg) }
@@ -126,7 +142,7 @@ func (s *taskStore) remaining(v *Preview, previous string) error {
 			remaining[f] = true
 		}
 		for _, f := range item.Files {
-			if f.State != "已核验" {
+			if f.State != "已核验" && v.From(f.Video) == f.Peer {
 				remaining[f.Video] = true
 			}
 		}
@@ -213,6 +229,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		result(w, fmt.Sprintf("请选择 1–%d 部作品，每部选择一位好友", limit))
 		return
 	}
+	rule := n.versionRule()
 	var batch batchPreview
 	j := Job{Key: key(), Created: time.Now(), State: "排队中"}
 	seen := map[string]bool{}
@@ -228,7 +245,25 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		if submit && f.Has(fmt.Sprintf("omit_%d", i)) {
 			continue
 		}
-		v, err := n.transferPlan(r.Context(), id, peers[i], !direct)
+		q := f.Get("quality")
+		if len(qualities) > 1 {
+			q = qualities[i]
+		}
+		if direct && strings.Contains(peers[i], ",") {
+			result(w, "请先预览联合补集")
+			return
+		}
+		if len(previous) > 0 {
+			n.tasks.mu.Lock()
+			for _, work := range n.tasks.list[previous[i]].Works {
+				if work.ID == id && work.Peer == peers[i] {
+					q = work.Quality
+					break
+				}
+			}
+			n.tasks.mu.Unlock()
+		}
+		v, err := n.buildPlan(r.Context(), id, peers[i], !direct, q, rule)
 		if direct {
 			if err != nil {
 				result(w, fmt.Sprintf("《%s》 · %s", cmp.Or(v.Name, id), err))
@@ -242,17 +277,12 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			label := cmp.Or(f.Get("target"), v.Default)
-			if label == "" && len(v.Dirs) == 1 {
-				for key := range v.Dirs {
-					label = key
-				}
-			}
 			dir := v.Dirs[label]
 			if !browseDir(dir) {
 				result(w, "请先选择接收目录，或在设置中指定默认目录")
 				return
 			}
-			j.Works = append(j.Works, Work{ID: id, Name: v.Name, Peer: v.Peer, Label: label, Dir: dir, QueueScope: v.binding, Quality: q})
+			j.Works = append(j.Works, Work{ID: id, Name: v.Name, Peer: v.Peer, Label: label, Dir: dir, QueueScope: v.binding, Quality: q, Rule: rule})
 			continue
 		}
 		if err == nil && len(previous) > 0 {
@@ -276,10 +306,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !submit {
-			v.Quality = f.Get("quality")
-			if len(qualities) > 1 {
-				v.Quality = qualities[i]
-			}
+			v.Quality = q
 			batch.Items = append(batch.Items, v)
 			continue
 		}
@@ -289,7 +316,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 			result(w, "目录或文件清单已变化，请重新预览")
 			return
 		}
-		work := Work{ID: id, Name: v.Name, Peer: v.Peer, Label: label, Dir: dir, Digest: v.Digest}
+		work := Work{ID: id, Name: v.Name, Peer: v.Peer, Label: label, Dir: dir, Digest: v.Digest, Raw: v.raw, Rule: rule, Quality: q}
 		for k, file := range v.Files {
 			if len(v.FileIndex) > 0 {
 				k = v.FileIndex[k]
@@ -303,7 +330,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			targets[key] = true
-			work.Files = append(work.Files, TaskFile{Video: file, Target: v.Target(file), State: "未执行"})
+			work.Files = append(work.Files, TaskFile{Video: file, Peer: v.From(file), Target: v.Target(file), State: "未执行"})
 		}
 		if len(work.Files) == 0 {
 			result(w, "请为每部作品至少选择一个文件")
@@ -356,17 +383,15 @@ func (w *Work) resolve(v Preview) error {
 			w.Held = append(w.Held, f)
 		}
 	}
-	for _, f := range v.Files {
-		if w.matches(f) {
-			w.Files = append(w.Files, TaskFile{Video: f, Target: v.Target(f), State: "未执行"})
-		}
+	for _, f := range w.selectFiles(v.Files) {
+		w.Files = append(w.Files, TaskFile{Video: f, Peer: v.From(f), Target: v.Target(f), State: "未执行"})
 	}
 	if len(w.Files) == 0 {
 		if len(w.Held) > 0 {
 			return errUncertain
 		}
-		return errors.New("没有符合所选画质的文件")
+		return errors.New("没有符合画质或大小限制的文件")
 	}
-	w.Digest = v.Digest
+	w.Digest, w.Raw = v.Digest, v.raw
 	return nil
 }

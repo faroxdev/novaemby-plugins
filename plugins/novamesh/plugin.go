@@ -124,6 +124,9 @@ func (a *meshApp) shutdown(_ *sdk.Host) {
 	}
 	n.mu.Unlock()
 	n.tasks.mu.Lock()
+	if n.tasks.wake != nil {
+		n.tasks.wake.Stop()
+	}
 	if n.tasks.cancel != nil {
 		n.tasks.cancel()
 	}

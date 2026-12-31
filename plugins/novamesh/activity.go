@@ -7,9 +7,9 @@ import (
 )
 
 type changes struct {
-	baseline map[string]bool
-	group    string
-	note     string
+	baseline        map[string]bool
+	group           string
+	note, watchNote string
 }
 
 func (n *node) updateChanges() {
@@ -72,10 +72,28 @@ func (n *node) updateChanges() {
 func (n *node) updates(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	if r.Method == "POST" {
-		n.changes.note = ""
+		n.changes.note, n.changes.watchNote = "", ""
 	}
 	text := n.changes.note
+	shows, eps := 0, 0
+	for id, s := range n.cfg.prefs.Watches {
+		if s.Mode == "auto" {
+			continue
+		}
+		row := n.watchRow(id, s)
+		if len(row.Gaps) > 0 {
+			shows++
+			eps += len(row.Gaps)
+		}
+	}
+	watch := n.changes.watchNote
+	if shows > 0 {
+		watch = fmt.Sprintf("追剧 · %d 部共缺 %d 集", shows, eps)
+	}
 	n.mu.Unlock()
+	if watch != "" {
+		render(w, "watchNotice", watch)
+	}
 	if text != "" {
 		render(w, "changes", text)
 	}

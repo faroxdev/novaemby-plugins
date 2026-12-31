@@ -204,7 +204,7 @@ func TestKnownGaps(t *testing.T) {
 	}
 }
 
-func TestBatchStopsAndRestarts(t *testing.T) {
+func TestBatchIsolatesFailureAndRestarts(t *testing.T) {
 	a, b := pairNodes(t)
 	src := fixtureNode(t, a, b)
 	dst := fixtureNode(t, b, a)
@@ -248,7 +248,7 @@ func TestBatchStopsAndRestarts(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	got := b.tasks.list["batch"]
-	if dst.calls != 4 || got.Progress() != "3 / 14" || got.State != "待核对" || got.Works[0].Files[3].State != "未确认" || got.Works[0].Files[12].State != "未执行" || got.Works[1].Files[0].State != "未执行" {
+	if dst.calls != 5 || got.Progress() != "4 / 14" || got.State != "待核对" || got.Works[0].Files[3].State != "未确认" || got.Works[0].Files[12].State != "未执行" || got.Works[1].Files[0].State != "已核验" || got.Works[1].Problem != "" {
 		t.Fatalf("started %d, state %s progress %s", dst.calls, got.State, got.Progress())
 	}
 	interrupted := Job{Key: "retry", State: "执行中", Works: []Work{{ID: "movie/3", Files: []TaskFile{{State: "核验中"}, {State: "未执行"}}}}}
@@ -320,5 +320,18 @@ func TestRetrySelection(t *testing.T) {
 	out := w.Body.String()
 	if !strings.Contains(out, `name="file_0_2"`) || strings.Contains(out, "E01.mkv") || strings.Contains(out, "E02.mkv") || !strings.Contains(out, "E03.mkv") {
 		t.Fatal(out)
+	}
+}
+
+func TestLegacyBatchErrorStaysOnFailedWork(t *testing.T) {
+	j := Job{Key: "old", State: "待核对", Message: "《甲》 · CD2 校验失败", Works: []Work{
+		{ID: "movie/1", Name: "甲", Problem: "CD2 校验失败", Files: []TaskFile{{State: "未确认"}}},
+		{ID: "movie/2", Name: "乙", QueueScope: "pending"},
+	}}
+	var view taskView
+	view.build([]Job{j}, httptest.NewRequest("GET", "/tasks", nil))
+	rows := view.Blocks[0].Rows
+	if !strings.Contains(rows[0].Reason, "CD2 校验失败") || strings.Contains(rows[1].Reason, "甲") || strings.Contains(rows[1].Reason, "校验") || rows[1].LabelState != "未读取清单" || view.Reasons["校验"] != 1 {
+		t.Fatalf("incorrect per-work errors: %+v", rows)
 	}
 }

@@ -42,6 +42,7 @@ func (n *node) setDrives() {
 }
 
 type settingsView struct {
+	Watch watchView
 	Shell
 	Selection, Message         string
 	Profile                    Profile
@@ -111,6 +112,12 @@ func (n *node) settings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			tmpl = "libraryPicker"
+		case "watch":
+			n.watchAction(w, r)
+			return
+		case "versions":
+			n.saveRule(w, r)
+			return
 		case "profile":
 			section := r.PostForm.Get("section")
 			if section != "identity" && section != "storage" {
@@ -136,6 +143,7 @@ func (n *node) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	n.mu.RLock()
 	v.Shell = n.shell("设置")
+	v.Watch = n.watchView(r.URL.Query().Get("find"))
 	v.Profile = n.cfg.prefs
 	v.Profile.PublicURL = strings.TrimSuffix(v.Profile.PublicURL, meshPath)
 	v.Selection = n.cfg.selectionKey()

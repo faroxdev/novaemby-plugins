@@ -245,6 +245,9 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 			return err
 		}
 		n.updateChanges()
+		if e == nil && own.episodeError == "" {
+			n.dispatchWatches(snapshot)
+		}
 		if e != nil {
 			return e
 		}
@@ -404,13 +407,35 @@ type Source struct {
 }
 type Row struct {
 	Title
-	Sources     []Source
-	LocalPoster bool
-	ItemID      string
-	PosterPeers []string
-	Conflict    bool
-	Available   bool
+	Sources       []Source
+	LocalPoster   bool
+	ItemID        string
+	PosterPeers   []string
+	Conflict      bool
+	ConflictYears string
+	Available     bool
 }
+
+// Apply the same decision to filtered rows, cross-page picks and submission.
+func yearConflict(own Library, peers []Library, id string) bool {
+	lo, hi := sourceYears(own, peers, id)
+	return lo > 0 && hi-lo > 1
+}
+func sourceYears(own Library, peers []Library, id string) (int, int) {
+	lo, hi := own.Titles[id].Year, own.Titles[id].Year
+	for i := range peers {
+		year := peers[i].Titles[id].Year
+		if year <= 0 {
+			continue
+		}
+		if lo <= 0 || year < lo {
+			lo = year
+		}
+		hi = max(year, hi)
+	}
+	return lo, hi
+}
+
 type Shell struct {
 	Node, Active string
 }
@@ -432,9 +457,13 @@ type Page struct {
 	HasShareDirs, HasDestinations               bool
 	Updated, Query, Type, Peer, Filter, Quality string
 
-	Missing  int
-	CanBatch bool
-	ListView bool
+	allPeers  []Library
+	Hidden    map[string]string
+	Best      bool
+	Confirmed bool
+	Missing   int
+	CanBatch  bool
+	ListView  bool
 
 	Movies, Series, Multi, Total, PageNo, Pages, Prev, Next int
 	Peers                                                   []string
@@ -480,6 +509,12 @@ func (n *node) page(r *http.Request) Page {
 	q := r.URL.Query()
 	n.mu.RLock()
 	v := Page{Shell: n.shell("补库"), Filter: q.Get("filter"), Quality: q.Get("quality"), Configured: n.cfg.catalogReady(), HasCatalog: len(n.own.Titles) > 0, Syncing: n.refreshCancel != nil, Query: q.Get("q"), Type: q.Get("type"), Peer: q.Get("peer"), Updated: "同步中"}
+	v.Confirmed = q.Get("confirmed") == "1"
+	v.Hidden = n.cfg.prefs.Hidden
+	v.Best = n.cfg.prefs.Rule.Best
+	for _, other := range n.peers {
+		v.allPeers = append(v.allPeers, other)
+	}
 	v.HasShareDirs = len(n.cfg.prefs.Roots) > 0
 	v.Destinations = n.cfg.Destinations
 	v.HasDestinations = len(n.cfg.Destinations) > 0
@@ -493,7 +528,7 @@ func (n *node) page(r *http.Request) Page {
 			v.Peers = append(v.Peers, k)
 		}
 	}
-	sort.Strings(v.Peers)
+	sortPeers(v.Peers, n.cfg.prefs.Rule.Priority)
 	v.Ready = v.HasCatalog && len(n.peers) > 0
 	v.State = n.syncView()
 	if n.missed.Load() {
@@ -580,7 +615,7 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		positions = make(map[string]int, capacity)
 	}
 	quality := func(p boardPeer, id string) bool {
-		if v.Quality == "" {
+		if v.Quality == "" || !v.Confirmed && p.library.Offers[id] && p.library.Quality[id] == "" && !yearConflict(own, v.allPeers, id) {
 			return true
 		}
 		for q := range strings.SplitSeq(p.library.Quality[id], " / ") {
@@ -598,7 +633,7 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 				}
 				missing = now
 			}
-			if !quality(p, id) {
+			if v.Hidden[id] != "" || !quality(p, id) {
 				continue
 			}
 			t := p.library.Titles[id]
@@ -613,8 +648,8 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			}
 			x := &items[i]
 			x.count++
-			x.conflict = x.conflict || conflict(x.Title, t) || conflict(own.Titles[id], t)
 			if x.first == 0 && src.Allowed {
+				x.conflict = yearConflict(own, v.allPeers, id)
 				x.first = int32(iPeer + 1)
 			}
 		}
@@ -679,6 +714,11 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 	artwork := 0
 	for _, x := range filtered[(v.PageNo-1)*pageSize : min(v.PageNo*pageSize, v.Total)] {
 		r := &Row{Title: x.Title, Available: x.first != 0, Conflict: x.conflict, LocalPoster: len(own.paths[x.ID]) > 0, Sources: make([]Source, 0, x.count)}
+		lo, hi := sourceYears(own, v.allPeers, x.ID)
+		if lo > 0 && hi-lo > 1 {
+			r.Conflict = true
+			r.ConflictYears = fmt.Sprintf("%d 与 %d", lo, hi)
+		}
 		for _, p := range peers {
 			missing, ok := p.gaps[x.ID]
 			if now, changed := p.resolved[x.ID]; changed {

@@ -38,6 +38,15 @@ func (q *manifestQueue) gate(name string) *manifestGate {
 	return g
 }
 
+type cooldownError struct {
+	until     time.Time
+	requested bool
+}
+
+func (e *cooldownError) Error() string {
+	return "好友限流，请于 " + e.until.Local().Format("15:04:05") + " 后再核对"
+}
+
 type manifestError struct {
 	code  int
 	after time.Duration
@@ -63,7 +72,7 @@ func (n *node) readManifest(ctx context.Context, name string, peer *Peer, id str
 	}
 	defer func() { <-g.busy }()
 	if time.Now().Before(g.blockedUntil) {
-		return nil, errors.New("好友连续繁忙，已暂停向该好友请求清单，请稍后核对")
+		return nil, &cooldownError{until: g.blockedUntil}
 	}
 	for attempt := 0; ; attempt++ {
 		if delay := time.Until(g.next); delay > 0 {
@@ -112,9 +121,10 @@ func (n *node) readManifest(ctx context.Context, name string, peer *Peer, id str
 		if attempt == 2 || wait > 10*time.Second {
 			g.failures++
 			if g.failures >= 3 || wait > 10*time.Second {
-				g.blockedUntil = time.Now().Add(min(5*time.Minute, max(30*time.Second, wait)))
+				g.blockedUntil = time.Now().Add(max(30*time.Second, wait))
 				g.next = g.blockedUntil
 				g.failures = 0
+				return nil, &cooldownError{until: g.blockedUntil, requested: true}
 			}
 			return nil, fmt.Errorf("%w，请稍后核对该作品的文件和 SHA1", err)
 		}

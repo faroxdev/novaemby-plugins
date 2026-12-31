@@ -32,8 +32,11 @@ type Policy struct {
 }
 type Profile struct {
 	VideoFormats, SubtitleFormats string
-	ServerID                      string   `json:",omitempty"`
-	LibraryIDs                    []string `json:",omitempty"`
+	Watches                       map[string]Subscription `json:",omitempty"`
+	Rule                          VersionRule
+	Hidden                        map[string]string `json:",omitempty"`
+	ServerID                      string            `json:",omitempty"`
+	LibraryIDs                    []string          `json:",omitempty"`
 	IndexEpisodes                 bool
 	CacheEpisodes                 bool
 	Alias, PublicURL              string

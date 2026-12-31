@@ -546,6 +546,36 @@ dialog{width:min(92vw,600px);color:var(--ink);background:var(--panel);border:1px
  #board #batch-submit{padding-inline:8px;font-size:13px}
 }
 
+/* Version preferences, sharing and queue reports */
+.settings-tabs{overflow-x:auto;white-space:nowrap}
+#versions .fields,#versions>label{margin-block:16px}
 .catalog-scope select{max-width:300px;margin:8px 0}
 .catalog-scope:has(option[value="all"]:checked) .limited-libraries{display:none}
+.quality-strict{white-space:nowrap;font-size:13px}
+.joint{color:var(--accent)}
+#filter-fields:has(select[name="quality"] option[value=""]:checked) .quality-strict{display:none}
 .file-grants label:has(input:disabled){opacity:.5}
+.task-search,.task-overview,.task-tools{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.task-search{margin-bottom:20px}
+.task-search input[type=search]{flex:1 1 220px}
+.task-search select{width:auto;max-width:200px}
+.task-overview{gap:16px 30px;padding:16px 0;margin:0 0 16px;border-block:1px solid var(--line)}
+.task-overview strong{font-size:18px}
+.task-tools{margin-left:auto}
+.task-submission{border-bottom:1px solid var(--edge);padding-block:12px}
+.task-submission>summary{font-weight:600;color:var(--sub);padding-block:4px}
+.task-submission[open]>summary{color:var(--accent);margin-bottom:8px}
+@media(max-width:720px){
+ .task-overview{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+ .task-tools{grid-column:1/-1;margin:0}
+ .task-search input[type=search]{flex-basis:100%}
+ .task-search select{flex:1}
+ .settings-tabs{gap:10px}
+}
+.work-tools,.watch-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.work-tools{justify-content:flex-end}
+.watch-row{padding-block:12px;border-bottom:1px solid var(--line)}
+.watch-row>div{flex:1 1 180px}
+.watch-row a,.work-tools a{color:var(--accent)}
+#watch .task-search,#watch .savebar,#watch-result:not(:empty){margin-top:16px}
+#watch-form:not(:has(option[value=auto]:checked)) .auto-consent{display:none}

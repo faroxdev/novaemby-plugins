@@ -529,6 +529,9 @@ func (n *node) peerSync(w http.ResponseWriter, r *http.Request) {
 	}
 	n.fetchPeer(r.Context(), name, p)
 	n.updateChanges()
+	if r.Context().Err() == nil {
+		n.dispatchWatches(map[string]*Peer{name: p})
+	}
 	if r.URL.Query().Get("board") == "1" {
 		w.Header().Set("HX-Trigger", "catalogChanged")
 		w.WriteHeader(http.StatusOK)

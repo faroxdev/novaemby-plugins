@@ -550,6 +550,12 @@ for (const type of ["load", "error"]) {
 // The rail, theme controls and folder dialog live outside the swapped area.
 // Initialize each new view synchronously, including back/forward restores.
 const selected = new Map();
+function defaultVersion() {
+  return byID("filters")?.dataset.best === "true" ? "按偏好优选" : "全部匹配版本";
+}
+document.addEventListener("workHidden", ({detail}) => {
+  if (selected.delete(detail.id)) selectionChanged();
+});
 let selectionVersion = 0;
 function initWorkspace() {
   selected.clear();
@@ -711,7 +717,7 @@ function updateBatch(note = "") {
       batchTarget.hidden = false;
     }
     batchTarget.value = directory.value;
-    const qualities = new Set([...selected.values()].map(item => item.quality || "全部匹配版本"));
+    const qualities = new Set([...selected.values()].map(item => item.quality || defaultVersion()));
     byID("batch-quality").textContent = qualities.size === 1 ? [...qualities][0] : "按各自所选画质";
   }
   const pick = byID("select-results");
@@ -726,7 +732,7 @@ function renderSelection(menu) {
   for (const [work, {choice, title, quality, previous}] of selected) {
     const row = document.createElement("li");
     const name = document.createElement("span");
-    name.textContent = [title, choice.split(":")[0], quality || (previous ? "" : "全部版本")].filter(Boolean).join(" · ");
+    name.textContent = [title, choice.split(":")[0], quality || (previous ? "" : defaultVersion())].filter(Boolean).join(" · ");
     const remove = document.createElement("button");
     remove.className = "quiet compact";
     remove.type = "button";
@@ -928,3 +934,13 @@ document.addEventListener("change", ({target}) => {
   }
   if (!byID("filter-toggle").offsetWidth) target.form.requestSubmit();
 }, true);
+
+setInterval(() => {
+  for (const label of document.querySelectorAll("[data-retry-at]")) {
+    const left = Math.ceil(Number(label.dataset.retryAt) - Date.now()/1000);
+    label.textContent = left > 0 ? left + " 秒后再查" : "等待调度";
+  }
+}, 1000);
+document.addEventListener("change", ({target}) => {
+  if (target.matches(".quality-strict input") && !byID("filter-toggle")?.offsetWidth) target.form.requestSubmit();
+});

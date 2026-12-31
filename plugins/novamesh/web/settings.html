@@ -4,6 +4,8 @@
   <a href="#nova" aria-current="page">媒体库</a>
   <a href="#identity">主机与同步</a>
   <a href="#storage">文件目录</a>
+  <a href="#versions">版本优选</a>
+  <a href="#watch">追剧</a>
 </div>
 <section class="panel block" id="nova" data-settings-panel="nova">
 {{template "libraryPicker" .}}
@@ -11,6 +13,8 @@
 </section>
 <div data-settings-panel="identity" hidden>{{template "identityForm" .}}{{template "guideHelp"}}</div>
 <div data-settings-panel="storage" hidden>{{template "storageForm" .}}</div>
+<div data-settings-panel="versions" hidden>{{template "versionRule" .Profile.Rule}}</div>
+<div data-settings-panel="watch" hidden>{{template "watch" .}}</div>
 {{template "finish"}}
 {{define "libraryPicker"}}
 <div id="library-picker" {{if .Success}}hx-swap-oob="true"{{end}}>
@@ -99,4 +103,24 @@
 <small>{{if .STRM}}已核对《{{.Example}}》的 STRM 和 CD2 视频文件名。{{else}}已根据《{{.Example}}》的目录名找到视频，请核对路径。{{end}}{{if .Saved}}这组路径已保存。{{else if eq .From .To}}路径相同，无需填写。{{end}}</small></div>
 {{if and (not .Saved) (ne .From .To)}}<button type="button" data-from="{{.From}}" data-to="{{.To}}">填入路径</button>{{end}}
 </div>
+{{end}}
+
+{{define "versionRule"}}
+<form id="versions" class="panel block" method="post" hx-post="{{base}}/settings/versions" hx-target="#rule-result">
+<h2>接收版本</h2>
+<p>按文件名识别画质和版本。指定画质或大小上限时，先过滤不符合条件的文件。</p>
+<label class="clear"><input type="checkbox" name="best" {{if .Best}}checked{{end}}>每部电影或每集只转存一个优选版本</label>
+<small>关闭时保留全部匹配版本。联合补集始终逐集优选，确认前可核对每集的来源。</small>
+<div class="fields">
+<label>画质顺序<input name="order" required value="{{.Resolutions}}"></label>
+<label>单文件上限（GiB，0 表示不限）<input name="maxGiB" type="number" min="0" max="262144" step="1" value="{{.MaxGiB}}"></label>
+</div>
+<div class="fields">
+<label>动态范围<select name="range"><option value="">不限</option><option {{if eq .Range "HDR"}}selected{{end}}>HDR</option><option value="DV" {{if eq .Range "DV"}}selected{{end}}>杜比视界</option><option {{if eq .Range "SDR"}}selected{{end}}>SDR</option></select></label>
+<label>片源<select name="edition"><option value="">不限</option><option {{if eq .Edition "REMUX"}}selected{{end}}>REMUX</option><option {{if eq .Edition "WEB-DL"}}selected{{end}}>WEB-DL</option><option {{if eq .Edition "BluRay"}}selected{{end}}>BluRay</option></select></label>
+</div>
+<label>优先好友<input name="priority" placeholder="主机名，按优先顺序用空格分隔" value="{{.Priority}}"></label>
+<small>优选依次比较画质、动态范围、片源和好友顺序。未列出的好友按主机名排序。跨页全选优先保留手选来源。</small>
+<div id="rule-result" role="status"></div><div class="savebar"><button class="primary">保存版本偏好</button></div>
+</form>
 {{end}}

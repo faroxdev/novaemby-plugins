@@ -1,0 +1,42 @@
+{{define "watchNotice"}}<div class="notice" role="status">{{.}} <a href="{{base}}/settings#watch">查看追剧</a></div>{{end}}
+{{define "watch"}}
+<section id="watch" class="panel block">
+<h2>订阅已有剧集</h2>
+<p>每次同步后按好友片单检查缺集。定时检查需启用自动同步，并在宿主计划任务设置「同步互补片库」。</p>
+<form class="task-search" method="get" action="{{base}}/settings#watch">
+<input type="search" autocomplete="off" name="find" aria-label="查找本机剧集" value="{{.Watch.Query}}" placeholder="本机剧名或 TMDB ID" required><button>查找剧集</button>
+</form>
+{{if .Watch.Query}}
+{{if .Watch.Titles}}
+<form method="post" hx-post="{{base}}/settings/watch" hx-target="#watch-result" hx-disabled-elt="find button" id="watch-form">
+{{$current:=.Watch.Current}}<input type="hidden" name="op" value="save"><input type="hidden" name="key" value="{{$current.Key}}">
+<div class="fields">
+<label>本机剧集<select required name="id">{{range .Watch.Titles}}<option value="{{.ID}}">{{.Name}} · {{.ID}}</option>{{end}}</select></label>
+<label>来源好友<select required name="peer">{{range .Watch.Peers}}<option {{if eq $current.Peer .}}selected{{end}}>{{.}}</option>{{else}}<option value="">请先配对好友</option>{{end}}</select></label></div>
+<div class="fields">
+<label>订阅方式<select name="mode"><option value="notify">仅提醒</option><option value="confirm" {{if eq $current.Mode "confirm"}}selected{{end}}>确认后转存</option><option value="auto" {{if eq $current.Mode "auto"}}selected{{end}}>自动转存</option></select></label>
+<label>画质<select name="quality"><option value="">按版本偏好</option>{{range qualities}}<option {{if eq $current.Quality .}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>接收目录<select name="target"><option value="">仅提醒可留空</option>{{range $name,$path:=.Profile.Dirs}}<option value="{{$name}}" {{if eq $current.Target $name}}selected{{end}}>{{$name}} · {{$path}}</option>{{end}}</select></label>
+</div>
+<label class="clear auto-consent"><input type="checkbox" name="consent">允许同步后自动转存当前及今后缺集，使用所选好友的文件授权和校验片段。每集只取一个版本。</label>
+<small>已有订阅请从「重新设置」修改。自动模式下已提交的集数不会自动重试。调整来源、目录或版本规则后请重新保存。</small>
+<div class="savebar"><button class="primary">保存订阅</button></div>
+</form>
+{{else}}<p>未找到本机剧集，试试精确的 TMDB 编号。</p>{{end}}
+{{end}}
+<div id="watch-result" role="status"></div>
+<hr><h2>我的追剧 · {{len .Watch.Rows}}</h2>
+{{range .Watch.Rows}}
+<div class="watch-row">
+<div><strong>{{.Name}}</strong> · {{.Peer}}<small>{{.ModeLabel}} · {{.Status}}{{if .Quality}} · {{.Quality}}{{end}}{{if .Target}} · {{.Target}}{{end}}</small>
+{{if .Gaps}}<a href="{{base}}/?q={{.ID}}&amp;peer={{.Peer}}">{{.Ranges}}</a>{{end}}</div>
+{{if and .Ready (eq .Mode "confirm")}}<form method="post" hx-post="{{base}}/settings/watch" hx-target="#watch-result" hx-confirm="按订阅偏好将当前缺集加入转存队列？"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="key" value="{{.Key}}"><button class="compact" name="op" value="queue">确认转存</button></form>{{end}}
+<a href="{{base}}/settings?find={{.ID}}#watch">重新设置</a>
+<form method="post" hx-post="{{base}}/settings/watch" hx-target="#watch-result" hx-confirm="取消订阅？未提交的订阅文件会停止。"><input type="hidden" name="id" value="{{.ID}}"><button class="quiet compact" name="op" value="remove">取消订阅</button></form>
+</div>
+{{else}}<p>尚无订阅。先开启按单集比对，并请好友分享季集编号。</p>{{end}}
+<hr><details><summary>已忽略作品 · {{len .Profile.Hidden}}</summary>
+{{range $id,$name:=.Profile.Hidden}}<form class="watch-row" method="post" hx-post="{{base}}/settings/watch" hx-target="#watch-result"><div>{{$name}} · {{$id}}</div><input type="hidden" name="id" value="{{$id}}"><button class="compact" name="op" value="unhide">恢复显示</button></form>{{end}}
+</details>
+</section>
+{{end}}

@@ -69,6 +69,9 @@ func (n *node) pollPeers(waitingOnly bool) {
 		n.mu.RUnlock()
 		ctx, cancel := context.WithTimeout(n.lifetime(), 35*time.Second)
 		n.fetchPeer(ctx, name, p)
+		if ctx.Err() == nil {
+			n.dispatchWatches(map[string]*Peer{name: p})
+		}
 		cancel()
 		n.mu.RLock()
 		changed := before != n.peers[name].etag || issue != n.status[name]
