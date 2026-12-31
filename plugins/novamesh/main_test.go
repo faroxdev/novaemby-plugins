@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	pb "novamesh/internal/wire"
+	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
 )
 
 type fakeDrive struct{ saved string }

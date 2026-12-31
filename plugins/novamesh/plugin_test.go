@@ -18,7 +18,7 @@ import (
 
 	"github.com/Mzxya/novaemby-plugins/sdk"
 
-	pb "novamesh/internal/wire"
+	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
 )
 
 func meshTest(t *testing.T) *meshApp {

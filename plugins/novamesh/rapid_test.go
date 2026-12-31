@@ -10,7 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	pb "novamesh/internal/wire"
+	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
 )
 
 var file = Video{"test.mp4", 123, strings.Repeat("A", 40)}

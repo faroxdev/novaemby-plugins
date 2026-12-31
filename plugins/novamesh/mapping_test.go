@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	pb "novamesh/internal/wire"
+	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
 )
 
 type lookupFunc func(context.Context, string) ([]*pb.Entry, error)

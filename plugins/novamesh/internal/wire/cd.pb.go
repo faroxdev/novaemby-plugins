@@ -805,7 +805,7 @@ const file_internal_wire_cd_proto_rawDesc = "" +
 	"\x05Empty\"C\n" +
 	"\x06Cancel\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
-	"\x06cancel\x18\x02 \x01(\v2\x11.clouddrive.EmptyR\x06cancelB\x18Z\x16novamesh/internal/wireb\x06proto3"
+	"\x06cancel\x18\x02 \x01(\v2\x11.clouddrive.EmptyR\x06cancelBEZCgithub.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wireb\x06proto3"
 
 var (
 	file_internal_wire_cd_proto_rawDescOnce sync.Once

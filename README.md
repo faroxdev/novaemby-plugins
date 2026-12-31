@@ -1,42 +1,25 @@
-# NovaMesh
+# novaemby-plugins
 
-两台 NovaEmby 通过一条邀请链接配对，按 TMDB 编号比对电影和剧集。支持多位好友、按季查看缺集，以及按好友、按媒体库授权的 CloudDrive2 秒传。**只比片单，双方都不用配置 CloudDrive2。**
+这是 faroxdev 维护的 NovaEmby 第三方插件仓库。添加一次仓库，就可以在插件商店里分别安装、更新需要的插件。
 
-## 安装
+## 添加仓库
 
-双方都需要已激活插件功能的 NovaEmby，使用管理员账号操作。插件支持 Linux amd64 和 arm64，清单要求 NovaEmby 0.18.13 或更新版本。
-
-在 NovaEmby **插件商店 → 仓库** 添加以下地址，名称填 `NovaMesh`。
+用管理员账号打开 NovaEmby 的 **插件商店 → 仓库**，添加以下地址，名称填 `novaemby-plugins`。
 
 ```text
-https://raw.githubusercontent.com/faroxdev/NovaMesh/main/index.json
+https://raw.githubusercontent.com/faroxdev/novaemby-plugins/main/index.json
 ```
 
-回到商店，找到 **NovaMesh** 并安装。这是第三方未签名插件，可读取容器可访问的文件并联网，请先确认信任来源。已通过上传安装的用户可以从商店点「更新」，保留现有数据并改用仓库更新。也可从 [Releases](https://github.com/faroxdev/NovaMesh/releases) 下载 `novamesh-版本.zip` 上传安装，后续更新需再次上传。
+已经添加过 NovaMesh 仓库的用户，建议将原订阅地址更新为上面的地址。NovaMesh 的插件 ID 仍为 `novamesh`，无需卸载或重新配对。
 
-## 第一次比对
+## 插件列表
 
-1. **设置主机**。从 NovaEmby 菜单打开 NovaMesh，填写好友能认出的主机名和本机 HTTPS 外网地址，例如 `https://nova.example.com`。每台服务器只填自己的地址。
-2. **选择媒体库**。勾选参与比对的实体库，点击「保存并同步」。全选会跳过虚拟库。配对成功后，对方可以看到所选库的片名、年份和 TMDB 编号。
-3. **配对**。一方到「好友」生成链接，私发给另一方。对方把完整链接粘贴到自己的好友页，核对地址后发送申请。双方核对校验码，邀请方批准。两边都会记住这段配对。每条链接限一位好友，15 分钟有效。
-4. **查看差异**。双方在好友页点击「同步好友」。补库页的 **本机待补** 列出好友有、自己缺少的内容，**好友待补** 则显示选中好友缺少的内容。同一作品的多个来源会合并显示。可以切换列表和海报，点片名查看详细缺集。
+| 插件 | 功能 | 安装要求 |
+| --- | --- | --- |
+| [NovaMesh](plugins/novamesh) | 和好友比对电影、整剧及缺集，可选按媒体库授权 CloudDrive2 秒传。[分享范围与隐私](docs/guide.md#好友能看到什么) | NovaEmby 0.18.13 及以上，Linux amd64 / arm64 |
 
-默认手动同步。「刷新清单」同时更新本机和好友片单。「同步好友」只拉取这一位好友的片单。片单有效期为 24 小时，过期后请来源方先刷新。
+回到插件商店，按名称搜索并安装。也可以从 [Releases](https://github.com/faroxdev/novaemby-plugins/releases) 下载对应插件的 ZIP 文件手动上传。第三方插件未经官方签名，可以联网和读取容器可访问的文件，请只安装信任的插件。
 
-要比对单集，双方在「设置 → 主机与同步」开启「按单集比对」，再在「好友 → 共享权限与接收目录」允许对方查看季号和集号。海报也按好友单独开启。保存后让对方重新同步。
+## 开发
 
-## 按媒体库分享文件
-
-在「设置 → 文件目录」保存 CD2 分享范围和路径映射，然后到「好友 → 共享权限与接收目录 → 按媒体库授权文件」，勾选希望向这位好友开放的库，点「保存权限与偏好」并确认。首次授权会刷新索引，完成后让对方同步。当前及以后同步的匹配视频都会纳入授权，好友可获取文件名、大小和 SHA1。接收仍需预览和确认。
-
-如果 CD2 密钥把 `/115/media` 显示为 `/`，可直接选择 `/`，即使没有子目录也能点「使用当前目录」。请将宿主中对应的媒体目录映射到 `/`。只分享填只读 Key，只接收填读写 Key，双方都做则填两把不同的 Key。
-
-## 让 NovaEmby MCP 引导配置
-
-连接 NovaEmby MCP 后，可以直接发给助手这句话。
-
-> 请检查 NovaMesh 是否安装并运行。运行手动任务 Plugin_novamesh_SetupGuide，读回结果，告诉我下一步。只读连接请查看插件最近的配置检查日志。不要修改设置、同步片单或索取密钥。
-
-这个任务只读已加载的状态，没有定时触发器。也可以从 NovaEmby「计划任务 → NovaMesh 配置检查」手动运行。
-
-[文件分享、隐私与常见问题](docs/guide.md) · [开发与发布](docs/guide.md#开发与发布) · [更新记录](https://github.com/faroxdev/NovaMesh/releases)
+每个插件在 `plugins/<id>/` 下独立维护代码、清单和更新记录。GitHub Actions 只发布尚未收录的版本，所有插件共用一个 [仓库索引](index.json)。详见[新增插件、构建和发布](docs/development.md)。

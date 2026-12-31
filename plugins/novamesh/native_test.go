@@ -18,7 +18,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/Mzxya/novaemby-plugins/sdk"
 
-	pb "novamesh/internal/wire"
+	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
 )
 
 type testCatalog struct {

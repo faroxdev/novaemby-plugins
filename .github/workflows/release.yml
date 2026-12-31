@@ -1,4 +1,4 @@
-name: Test and publish NovaMesh
+name: Test and publish NovaEmby plugins
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 env:
   GOWORK: "off"
   GOFLAGS: -buildvcs=false
-  NOVA_REPO_NAME: NovaMesh
+  NOVA_REPO_NAME: novaemby-plugins
 
 jobs:
   check:
@@ -26,11 +26,17 @@ jobs:
         with:
           go-version-file: go.mod
       - name: 检查清单、依赖和代码
+        shell: bash
         run: |
+          set -euo pipefail
           go mod verify
-          go run github.com/Mzxya/novaemby-plugins/tools/mkrepo check -plugin plugins/novamesh
+          go build -o "$RUNNER_TEMP/mkrepo" github.com/Mzxya/novaemby-plugins/tools/mkrepo
+          for manifest in plugins/*/manifest.json; do
+            dir=${manifest%/*}
+            "$RUNNER_TEMP/mkrepo" check -plugin "$dir"
+            if [[ -f "$dir/web/assets/app.js" ]]; then node --check "$dir/web/assets/app.js"; fi
+          done
           go vet ./...
-          node --check plugins/novamesh/web/assets/app.js
           go test -race -shuffle=on -count=1 ./...
 
   publish:
@@ -41,59 +47,33 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: novamesh-publish
+      group: novaemby-plugins-publish
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: 发布新版本并更新 NovaEmby 插件仓库
+      - name: 构建并验证各插件尚未发布的版本
+        run: bash .github/prepare.sh
+      - name: 发布插件并合并更新仓库索引
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ ! -s "$RUNNER_TEMP/pending" ]]; then
+            echo "所有插件的当前版本均已发布"
+            exit 0
+          fi
           git fetch origin main
           if [[ $(git rev-parse FETCH_HEAD) != "$GITHUB_SHA" ]]; then
             echo 'main 已更新，留给最新提交发布'
             exit 0
           fi
-          tool="$RUNNER_TEMP/mkrepo"
-          go build -o "$tool" github.com/Mzxya/novaemby-plugins/tools/mkrepo
-          dir=plugins/novamesh
-          read -r id version < <("$tool" info -plugin "$dir")
-          if "$tool" has -index index.json -id "$id" -version "$version"; then
-            echo "$id $version 已发布"
-            exit 0
-          else
-            [[ $? == 1 ]]
-          fi
-
-          notes="$dir/CHANGELOG/$version.md"
-          test -s "$notes"
-          tag="$id-v$version"
-          asset="$id-$version.zip"
-          zip="dist/$asset"
-          "$tool" build -plugin "$dir" -out dist
-          unzip -t "$zip"
-          smoke="$RUNNER_TEMP/smoke"
-          unzip -q "$zip" -d "$smoke"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
-            -addext 'subjectAltName=IP:127.0.0.1' -out "$smoke/test.crt" -keyout "$smoke/test.key" 2>/dev/null
-          node .github/test-bundle.mjs "$smoke/bin/$id-linux-amd64" "$smoke/test.crt" "$smoke/test.key"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            flags=()
-            if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-            gh release create "$tag" "$zip" --target "$GITHUB_SHA" --title "NovaMesh $version" --notes-file "$notes" "${flags[@]}"
-          fi
-          # Retry safely after an interrupted publish. Never replace a published ZIP.
-          gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP/published"
-          cmp "$zip" "$RUNNER_TEMP/published/$asset"
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$asset"
-          "$tool" add -index index.json -zip "$zip" -url "$url" -changelog "$(cat "$notes")"
+          bash .github/publish.sh
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add index.json
-          git commit -m "发布 NovaMesh $version [skip ci]"
+          git commit -m "更新插件仓库索引 [skip ci]" -m "$(cat "$RUNNER_TEMP/pending")"
           git push origin HEAD:main

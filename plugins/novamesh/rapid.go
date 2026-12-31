@@ -12,7 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	pb "novamesh/internal/wire"
+	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
 )
 
 type Video struct {

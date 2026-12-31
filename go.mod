@@ -1,4 +1,4 @@
-module novamesh
+module github.com/faroxdev/novaemby-plugins
 
 go 1.27.5
 

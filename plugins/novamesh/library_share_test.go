@@ -16,7 +16,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/Mzxya/novaemby-plugins/sdk"
-	pb "novamesh/internal/wire"
+	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
 )
 
 // Two libraries have different versions of the same movie, even in the same
@@ -250,6 +250,32 @@ func TestCD2RestrictedRoot(t *testing.T) {
 		t.Fatal("unsafe target")
 	}
 }
+func TestLibrarySTRMRestrictedRootWithoutMediaMount(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "电影")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	strm := filepath.Join(dir, "A.strm")
+	if err := os.WriteFile(strm, []byte("/115/media/电影/A.mkv"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	video := Video{"A.mkv", 12, file.SHA1}
+	drive := &fixtureDrive{tree: map[string][]*pb.Entry{"/电影": {fixtureEntry(video)}}}
+	files := []mediaFile{{"films", strm}}
+	profile := Profile{LibraryIDs: []string{"films"}, Roots: []string{"/"}, Rules: []Mapping{{root, "/"}}}
+	access := fileAccess{profile, []string{"films"}}
+	if got, err := access.manifest(t.Context(), drive, files); err != nil || !slices.Equal(got, []Video{video}) {
+		t.Fatalf("STRM under a restricted CD2 root: %v, %v", got, err)
+	}
+	if err := os.WriteFile(strm, []byte("/115/media/其他/A.mkv"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := access.manifest(t.Context(), drive, files); err == nil || len(got) != 0 {
+		t.Fatal("matched a file with the same name in a different directory")
+	}
+}
+
 func TestLibrarySTRMExactFile(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "local.strm")

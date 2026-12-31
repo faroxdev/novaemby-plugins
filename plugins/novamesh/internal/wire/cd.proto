@@ -1,6 +1,6 @@
 syntax="proto3";
 package clouddrive;
-option go_package="novamesh/internal/wire";
+option go_package="github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire";
 message ListDir {string path=1;bool refresh=2;}
 message Entry {string name=2;string full=3;int64 size=4;int32 fileType=5;bool directory=30;bool forbidden=36;map<uint32,string> hashes=70;}
 message Items {repeated Entry entries=1;}
