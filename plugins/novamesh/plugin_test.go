@@ -290,7 +290,7 @@ func TestPosterScope(t *testing.T) {
 	}
 	before := call("/v1/catalog", id, p.grant, nil)
 	set := func(allowed bool) {
-		form := url.Values{"peer": {"bob"}}
+		form := url.Values{"peer": {"bob"}, "policyKey": {n.policyKey("bob")}}
 		if allowed {
 			form.Set("posters", "on")
 		}

@@ -21,6 +21,9 @@ type Share struct {
 }
 type Policy struct {
 	Shares            map[string]Share
+	FileLibraries     []string `json:",omitempty"`
+	FileScope         string   `json:",omitempty"`
+	Revision          string   `json:",omitempty"`
 	Episodes, Posters bool
 	Movie, TV         string
 }
@@ -73,7 +76,7 @@ func (c *Config) checkProfile(p Profile) error {
 		return invalid
 	}
 	for name, dir := range p.Dirs {
-		if name == "" || len(name) > 100 || !cleanDir(dir) {
+		if name == "" || len(name) > 100 || !browseDir(dir) {
 			return errors.New("请填写接收目录名称，并选择 CD2 中的具体文件夹")
 		}
 	}
@@ -83,8 +86,8 @@ func (c *Config) checkProfile(p Profile) error {
 		}
 	}
 	for _, root := range p.Roots {
-		if !browseDir(root) || root == "/" {
-			return errors.New("请选择要分享的 CD2 文件夹，不能选择整个根目录")
+		if !browseDir(root) {
+			return errors.New("请选择有效的 CD2 分享目录")
 		}
 	}
 	seen := map[string]bool{}
@@ -101,6 +104,11 @@ func (c *Config) checkProfile(p Profile) error {
 		seen[r.From] = true
 	}
 	for _, policy := range p.Policies {
+		for _, id := range policy.FileLibraries {
+			if !hostObjectID.MatchString(id) || id == "0" || !slices.Contains(p.LibraryIDs, id) {
+				return errors.New("只能授权已选的媒体库，请刷新好友页")
+			}
+		}
 		for _, label := range []string{policy.Movie, policy.TV} {
 			if label != "" && p.Dirs[label] == "" {
 				return errors.New("请为好友选择已保存的接收目录")
@@ -126,7 +134,7 @@ func under(roots []string, dir string) bool {
 		return false
 	}
 	for _, root := range roots {
-		if root == dir || strings.HasPrefix(dir, root+"/") {
+		if root == "/" || root == dir || strings.HasPrefix(dir, root+"/") {
 			return true
 		}
 	}
@@ -181,6 +189,7 @@ func (c *Config) setPolicy(name string, v Policy) error {
 	if cfg.Policies == nil {
 		cfg.Policies = map[string]Policy{}
 	}
+	v.Revision = key()
 	cfg.Policies[policyID(name, p)] = v
 	return c.saveProfile(cfg)
 }

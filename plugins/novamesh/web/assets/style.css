@@ -219,6 +219,13 @@ dialog{width:min(92vw,600px);color:var(--ink);background:var(--panel);border:1px
 .peer-list .policy button{margin-top:16px}.peer-list .policy .fields{margin-top:12px}
 .peer-list .policy .clear{display:flex;white-space:normal}
 .peer-list .policy .clear input{flex:none}
+.file-grants{border:1px solid var(--line);border-radius:10px;margin:16px 0;padding:10px 14px 14px;min-width:0}
+.file-grants legend{padding:0 6px;font-weight:600}
+.file-grants a{color:var(--accent)}
+.grant-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px;margin-top:12px}
+.grant-grid label.clear{margin:0;padding:10px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.grant-grid label:has(:checked){background:var(--soft);color:var(--ink);border-color:rgb(255 188 88/.35)}
+.peer-controls details{scroll-margin-top:80px}
 .peer-controls .row-actions a{color:var(--accent)}.peer-controls .row-actions{gap:16px}
 .peer-controls .summary{margin:8px 0}.peer-controls .summary form{padding:0}
 .preview li label{min-width:0;flex:1;flex-wrap:nowrap;align-items:start;color:var(--ink)}

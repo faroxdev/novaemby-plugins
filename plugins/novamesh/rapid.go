@@ -203,7 +203,7 @@ func receive(ctx context.Context, d Drive, dest string, files []Video) (int, err
 	return receiveChecked(ctx, d, dest, files, func(int, string) error { return nil })
 }
 func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, progress func(int, string) error) (int, error) {
-	if !cleanDir(dest) {
+	if !browseDir(dest) {
 		return 0, errors.New("目录未配置")
 	}
 	if e := validate(files); e != nil {

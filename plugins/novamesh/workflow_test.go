@@ -136,7 +136,7 @@ func TestFriendScope(t *testing.T) {
 	if l := b.peers["alice"]; l.Episodes != nil || !l.Offers["movie/11"] || l.Quality["movie/11"] != "1080p" {
 		t.Fatal(l)
 	}
-	if w := post("/share/policy", url.Values{"peer": {"bob"}, "episodes": {"on"}, "movie": {"待整理"}}); w.Header().Get("HX-Refresh") != "true" {
+	if w := post("/share/policy", url.Values{"peer": {"bob"}, "policyKey": {a.policyKey("bob")}, "episodes": {"on"}, "movie": {"待整理"}}); w.Header().Get("HX-Refresh") != "true" {
 		t.Fatal(w.Body)
 	}
 	b.fetchPeer(t.Context(), "alice", peer)

@@ -38,7 +38,7 @@ func probeDir(p Profile, local string) (string, Mapping) {
 				continue
 			}
 			target := path.Join(root, strings.Join(parts[i+1:], "/"))
-			if !cleanDir(target) || !under(p.Roots, target) {
+			if !under(p.Roots, target) {
 				continue
 			}
 			if out != "" && out != target {

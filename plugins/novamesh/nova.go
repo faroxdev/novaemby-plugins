@@ -31,6 +31,7 @@ type Library struct {
 	// The server's local filesystem layout never belongs to the peer protocol.
 	paths             map[string][]string
 	itemIDs           map[string]string
+	files             map[string][]mediaFile
 	skipped, abnormal int
 	episodeError      string
 }
@@ -58,8 +59,10 @@ func strict(r io.Reader, v any) error {
 }
 
 type catalogItem struct {
-	ID, Name, Path, TMDB, SeriesID    string
-	Year, Season, Episode, EpisodeEnd int
+	ID, Name, Path, TMDB, SeriesID, LibraryID string
+	Versions                                  []string
+	IndexFiles                                bool
+	Year, Season, Episode, EpisodeEnd         int
 }
 
 type scanReport func(kind string, done, total int)
@@ -73,9 +76,10 @@ func (l *Library) addDir(id, dir string) {
 	}
 	l.paths[id] = append(l.paths[id], dir)
 }
-func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, report scanReport, publishTitles func(Library)) (Library, error) {
-	l := Library{Titles: Book{}, paths: map[string][]string{}, itemIDs: map[string]string{}}
-	series := map[string]string{}
+func scanNova(ctx context.Context, browse, episodeBrowse catalogBrowse, includeEpisodes bool, report scanReport, publishTitles func(Library)) (Library, error) {
+	l := Library{Titles: Book{}, paths: map[string][]string{}, itemIDs: map[string]string{}, files: map[string][]mediaFile{}}
+	type seriesKey struct{ library, item string }
+	series := map[seriesKey]string{}
 	for _, kind := range []string{"Movie", "Series"} {
 		err := browse(ctx, kind, report, func(x catalogItem) {
 			id := "movie/" + x.TMDB
@@ -94,10 +98,11 @@ func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, r
 			}
 			if kind == "Series" {
 				if k := x.ID; k != "" && k != "null" {
-					series[k] = id
+					series[seriesKey{x.LibraryID, k}] = id
 				}
 				l.addDir(id, x.Path)
 			} else {
+				l.addFiles(id, x)
 				l.addDir(id, path.Dir(strings.ReplaceAll(x.Path, "\\", "/")))
 			}
 		})
@@ -112,7 +117,7 @@ func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, r
 		return Library{}, errors.New("片单超过 20 万部，请缩小媒体库范围")
 	}
 	l.versionCatalog()
-	if includeEpisodes && len(series) > 0 {
+	if episodeBrowse != nil && len(series) > 0 {
 		// A complete title list is sufficient to compare whole movies and series.
 		// Keep the per-episode path updates private until that scan also completes.
 		if publishTitles != nil {
@@ -120,12 +125,17 @@ func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, r
 			early.Updated = time.Now()
 			early.Updating = true
 			early.paths = maps.Clone(l.paths)
+			early.files = maps.Clone(l.files)
 			publishTitles(early)
 		}
 		episodes := map[string][]int{}
-		e := browse(ctx, "Episode", report, func(x catalogItem) {
-			id := series[x.SeriesID]
+		e := episodeBrowse(ctx, "Episode", report, func(x catalogItem) {
+			id := series[seriesKey{x.LibraryID, x.SeriesID}]
 			if id == "" {
+				return
+			}
+			l.addFiles(id, x)
+			if !includeEpisodes {
 				return
 			}
 			s, a, z := x.Season, x.Episode, x.EpisodeEnd
@@ -156,6 +166,12 @@ func scanNova(ctx context.Context, browse catalogBrowse, includeEpisodes bool, r
 			l.Episodes = episodes
 			l.versionCatalog()
 		} else {
+			// Never publish a partial inventory of a show's files.
+			for id := range l.files {
+				if strings.HasPrefix(id, "tv/") {
+					delete(l.files, id)
+				}
+			}
 			l.episodeError = e.Error()
 		}
 	}

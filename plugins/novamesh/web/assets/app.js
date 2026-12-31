@@ -116,23 +116,26 @@ function drawFolders(){
   btn.onclick=()=>browse((locationPath==="/"?"":locationPath)+"/"+name);
   list.append(btn);
  }
- if(!matches.length)list.textContent="没有匹配的子目录";
+ if(!matches.length)list.textContent=filter?"没有匹配的子目录":"没有子目录，可以直接选择当前目录。";
  if(matches.length>300)list.append("只显示前 300 项，请继续筛选");
 }
 async function browse(dir){
  request?.abort();
- request=new AbortController();
+ const current = request = new AbortController();
  locationPath=dir;
  byID("location").textContent=dir;byID("up").disabled=dir==="/";
  byID("choose").disabled=true;
  byID("folder-filter").value="";
  const list=byID("folder-list");options=[];list.textContent="正在读取目录…";
  try{
-  const res=await fetch(appBase+"/directories?"+new URLSearchParams({dir,role}),{signal:request.signal});
+  const res=await fetch(appBase+"/directories?"+new URLSearchParams({dir,role}),{signal:current.signal});
+  if(current!==request)return;
   if(res.redirected){window.location.assign(appBase+"/");return}
-  if(!res.ok){list.textContent=await res.text();return}
-  options=await res.json();drawFolders();byID("choose").disabled=dir==="/";
- }catch(e){if(e.name!=="AbortError")list.textContent="目录读取失败"}
+  if(!res.ok){const message=await res.text();if(current===request)list.textContent=message;return}
+  const entries=await res.json();
+  if(current!==request)return;
+  options=entries;drawFolders();byID("choose").disabled=false;
+ }catch(e){if(current===request&&e.name!=="AbortError")list.textContent="目录读取失败"}
 }
 if(folder){
  byID("folder-filter").oninput=drawFolders;
@@ -207,21 +210,25 @@ function libraryChoices(list) {
 
 // Only the administrator's same-origin browser reads the library list. Send
 // selected IDs to the plugin, never the host response or the session cookie.
-async function loadLibraries() {
-  const options = byID("library-options");
-  if (!appBase || !options) return;
-  const status = byID("library-status");
-  const save = byID("library-scope").querySelector("button");
-  let list;
-  try {
+async function libraryList() {
     const res = await fetch("/api/v1/admin/libraries", {
       credentials: "same-origin", redirect: "error", cache: "no-store",
       headers: {Accept: "application/json"}, signal: AbortSignal.timeout(10000)
     });
     if (!res.ok) throw new Error();
     const data = await res.json();
-    list = Array.isArray(data) ? data : data?.items ?? data?.libraries ?? data?.data?.items ?? data?.data;
+    const list = Array.isArray(data) ? data : data?.items ?? data?.libraries ?? data?.data?.items ?? data?.data;
     if (!Array.isArray(list)) throw new Error();
+    return libraryChoices(list);
+}
+async function loadLibraries() {
+  const options = byID("library-options");
+  if (!appBase || !options) return;
+  const status = byID("library-status");
+  const save = byID("library-scope").querySelector("button");
+  let choices;
+  try {
+    choices = await libraryList();
   } catch {
     status.textContent = "未取得宿主库列表，无法识别虚拟库。请检查管理员会话，或手动填写实体库 ID。";
     const manual = byID("library-manual");
@@ -233,7 +240,7 @@ async function loadLibraries() {
     return;
   }
 
-  const {libraries, virtual} = libraryChoices(list);
+  const {libraries, virtual} = choices;
   const saved = new Set([...options.querySelectorAll("input")].map(el => el.value));
   // Rebuild even for an empty list so a previously saved virtual ID cannot
   // survive as a checked fallback input.
@@ -276,6 +283,41 @@ async function loadLibraries() {
   byID("library-toolbar").hidden = false;
   options.hidden = false;
 }
+let grantLabels;
+async function labelGrants() {
+  const labels = document.querySelectorAll("[data-library-id]");
+  if (!labels.length) return;
+  try {
+    grantLabels ??= libraryList();
+    const {libraries} = await grantLabels;
+    for (const label of labels) {
+      const id = label.dataset.libraryId;
+      if (libraries.has(id)) label.textContent = libraries.get(id) + " · " + id;
+    }
+  } catch { grantLabels = null; } // IDs are already visible.
+}
+function showPermissions() {
+  const panel = byID(location.hash.slice(1));
+  if (panel?.matches(".peer-controls details")) panel.open = true;
+}
+window.addEventListener("hashchange", showPermissions);
+document.addEventListener("htmx:afterSwap", ({detail}) => {
+  if (detail.target.id === "friends") { labelGrants(); showPermissions(); }
+});
+document.addEventListener("htmx:confirm", event => {
+  const form = event.detail.elt;
+  if (!form.matches("form.policy")) return;
+  const added = [...form.querySelectorAll('[name="fileLibrary"]:checked')].filter(input => !input.defaultChecked);
+  if (!added.length) return;
+  event.preventDefault();
+  const names = added.map(input => input.parentElement.textContent.trim()).join("、");
+  if (window.confirm("允许 " + form.elements.peer.value + " 获取以下库现有及今后同步的视频文件名、大小和 SHA1，用于秒传？\n" + names)) {
+    event.detail.issueRequest(true);
+  }
+});
+labelGrants();
+showPermissions();
+
 function updateSyncHelp() {
   const mode = document.querySelector("#identity [name=minutes]");
   if (!mode) return;

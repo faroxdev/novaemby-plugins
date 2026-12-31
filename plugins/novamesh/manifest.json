@@ -1,11 +1,11 @@
 {
   "id": "novamesh",
   "name": "NovaMesh",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "protocol": 1,
   "dynamicLibraries": true,
   "minServerVersion": "0.18.13",
-  "description": "与好友对比电影、整剧和单集。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
+  "description": "与好友对比电影、整剧和单集，按媒体库授权文件。打开 /novamesh 设置主机、选库并配对。CloudDrive2 仅在传文件时需要。NovaEmby MCP 可运行手动任务 Plugin_novamesh_SetupGuide 查看下一步。",
   "author": "faroxdev",
   "homepage": "https://github.com/faroxdev/NovaMesh",
   "page": {

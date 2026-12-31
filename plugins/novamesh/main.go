@@ -122,7 +122,8 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	n.refreshCancel = cancel
 	n.progress = scanProgress{ID: key()[:16], Stage: "连接片库"}
-	browse, version := n.catalogReader(), n.novaVersion
+	browse, episodeBrowse := n.catalogReaders()
+	version := n.novaVersion
 	includeEpisodes := n.cfg.prefs.IndexEpisodes
 	return func() error {
 		defer func() {
@@ -143,7 +144,7 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 		if browse == nil {
 			e = errors.New("请先在「设置 → 媒体库」选择参与比对的库")
 		} else {
-			own, e = scanNova(ctx, browse, includeEpisodes, func(kind string, done, total int) {
+			own, e = scanNova(ctx, browse, episodeBrowse, includeEpisodes, func(kind string, done, total int) {
 				n.mu.Lock()
 				if n.novaVersion == version {
 					n.progress.Stage, n.progress.Done, n.progress.Total = stageLabel(kind), done, total
@@ -343,9 +344,9 @@ func remote(ctx context.Context, p *Peer, route string, out any) error {
 }
 
 type Source struct {
-	Name, Reason, Quality string
-	Missing               []int
-	Allowed, Shared       bool
+	Name, Reason, Quality              string
+	Missing                            []int
+	Allowed, Shared, ByLibrary, Manual bool
 }
 type Row struct {
 	Title
@@ -395,13 +396,17 @@ type boardPeer struct {
 	name, reason string
 	library      Library
 	shares       map[string]Share
+	access       fileAccess
+	files        map[string][]mediaFile
 	gaps         map[string][]int
 }
 
 func (p boardPeer) source(id string, missing []int, give bool, pending map[string]string) Source {
 	src := Source{Name: p.name, Missing: missing, Quality: p.library.Quality[id], Reason: p.reason}
 	if give {
-		_, src.Shared = p.shares[id]
+		_, src.Manual = p.shares[id]
+		src.ByLibrary = p.access.offers(p.files[id])
+		src.Shared = src.Manual || src.ByLibrary
 	} else if src.Reason != "请刷新" {
 		switch {
 		case pending[id] != "":
@@ -482,7 +487,10 @@ func (n *node) page(r *http.Request) Page {
 			p := boardPeer{name: name, library: peer, gaps: match.Need}
 			if v.Give {
 				p.gaps = match.Give
-				p.shares = n.cfg.policy(name).Shares
+				pol := n.cfg.policy(name)
+				p.shares = pol.Shares
+				p.access = n.cfg.access(pol)
+				p.files = own.files
 			}
 			switch {
 			case stale(peer) || stale(own) || n.status[n.cfg.Name] != "" || n.status[name] != "":

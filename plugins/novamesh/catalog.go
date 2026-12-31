@@ -33,6 +33,10 @@ const schema = `
  source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE,
  ids TEXT NOT NULL
  ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS local_files(
+ source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE,
+ files TEXT NOT NULL
+ ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS poster_sources(
  source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE
  ) WITHOUT ROWID;
@@ -148,8 +152,17 @@ func (c catalogStore) read(src string) (Library, error) {
 	}
 	l.Updated = time.Unix(0, updated)
 	if src == localSource {
+		var files string
+		err := c.db.QueryRow("SELECT files FROM local_files WHERE source=?", src).Scan(&files)
+		if err == nil {
+			if json.Unmarshal([]byte(files), &l.files) != nil {
+				return l, invalid
+			}
+		} else if err != sql.ErrNoRows {
+			return l, err
+		}
 		var ids string
-		err := c.db.QueryRow("SELECT ids FROM local_items WHERE source=?", src).Scan(&ids)
+		err = c.db.QueryRow("SELECT ids FROM local_items WHERE source=?", src).Scan(&ids)
 		switch err {
 		case sql.ErrNoRows: // Snapshots from the previous version have no item IDs.
 		case nil:
@@ -238,6 +251,15 @@ func writeSource(tx *sql.Tx, src, binding string, l Library) error {
 			return err
 		}
 		if _, err := tx.Exec("INSERT INTO local_items(source,ids) VALUES(?,?)", src, string(ids)); err != nil {
+			return err
+		}
+	}
+	if src == localSource && len(l.files) > 0 {
+		files, err := json.Marshal(l.files)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO local_files(source,files) VALUES(?,?)", src, string(files)); err != nil {
 			return err
 		}
 	}
@@ -383,7 +405,8 @@ func (n *node) persistOwn(next Library) error {
 	old := n.own
 	if n.catalog.db != nil && old.titleVersion != "" && old.titleVersion == next.titleVersion &&
 		old.episodeVersion == next.episodeVersion && !old.Updating && maps.Equal(old.itemIDs, next.itemIDs) &&
-		maps.EqualFunc(old.paths, next.paths, slices.Equal[[]string]) {
+		maps.EqualFunc(old.paths, next.paths, slices.Equal[[]string]) &&
+		maps.EqualFunc(old.files, next.files, slices.Equal[[]mediaFile]) {
 		res, err := n.catalog.db.Exec("UPDATE snapshots SET updated=?, skipped=?, abnormal=?, episode_error=? WHERE source=? AND binding=?", next.Updated.UnixNano(), next.skipped, next.abnormal, next.episodeError, localSource, n.binding(localSource))
 		if err != nil {
 			return err

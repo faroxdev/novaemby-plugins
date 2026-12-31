@@ -11,7 +11,7 @@ import (
 // Native calls are available only inside the plugin. An empty selection must
 // never reach the SDK, where an empty LibraryIDs filter means every library.
 type nativeCatalog interface {
-	reader([]string) catalogBrowse
+	reader([]string, []string) catalogBrowse
 	checkTitle(context.Context, []string, string, bool) error
 }
 
@@ -19,14 +19,27 @@ func (c *Config) catalogReady() bool {
 	return c.hostID != "" && c.prefs.ServerID == c.hostID && len(c.prefs.LibraryIDs) > 0
 }
 
-func (n *node) catalogReader() catalogBrowse {
-	if !n.cfg.catalogReady() {
-		return nil
+func (n *node) catalogReaders() (catalogBrowse, catalogBrowse) {
+	if !n.cfg.catalogReady() || n.hostCatalog == nil {
+		return nil, nil
 	}
-	if n.hostCatalog == nil {
-		return nil
+	var fileIDs []string
+	if n.source != nil {
+		for name := range n.cfg.Peers {
+			fileIDs = append(fileIDs, n.cfg.activeFileLibraries(n.cfg.policy(name))...)
+		}
+		slices.Sort(fileIDs)
+		fileIDs = slices.Compact(fileIDs)
 	}
-	return n.hostCatalog.reader(n.cfg.prefs.LibraryIDs)
+	titles := n.hostCatalog.reader(n.cfg.prefs.LibraryIDs, fileIDs)
+	if n.cfg.prefs.IndexEpisodes {
+		return titles, titles
+	}
+	// File sharing needs the series association, even without episode comparison.
+	if len(fileIDs) > 0 {
+		return titles, n.hostCatalog.reader(fileIDs, fileIDs)
+	}
+	return titles, nil
 }
 
 func (c *Config) selectionKey() string {

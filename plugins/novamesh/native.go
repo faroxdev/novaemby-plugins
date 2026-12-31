@@ -22,12 +22,12 @@ type sdkCatalog struct{ host catalogRPC }
 var errNativeRead = errors.New("无法读取宿主媒体目录，请检查插件授权、所选库和宿主版本")
 var errNativeScope = errors.New("宿主返回的媒体库或条目不符合选择范围，已停止同步")
 
-func (s sdkCatalog) reader(ids []string) catalogBrowse {
+func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
 	return func(ctx context.Context, kind string, report scanReport, visit func(catalogItem)) error {
 		if len(ids) == 0 {
 			return errNativeScope
 		}
-		req := sdk.CatalogListRequest{LibraryIDs: ids, Types: []string{kind}, Limit: 200}
+		req := sdk.CatalogListRequest{LibraryIDs: ids, Types: []string{kind}, Limit: 200, IncludeMediaInfo: len(fileIDs) > 0 && kind != "Series"}
 		if report != nil {
 			report(kind, 0, 0)
 		}
@@ -64,7 +64,13 @@ func (s sdkCatalog) reader(ids []string) catalogBrowse {
 					return errNativeScope
 				}
 				seen[item.ID] = true
-				x := catalogItem{ID: item.ID, Name: item.Name, Path: item.Path, Year: item.Year}
+				x := catalogItem{ID: item.ID, Name: item.Name, Path: item.Path, Year: item.Year, LibraryID: item.LibraryID}
+				if req.IncludeMediaInfo && slices.Contains(fileIDs, item.LibraryID) {
+					x.IndexFiles = true
+					for _, v := range item.MediaSources {
+						x.Versions = append(x.Versions, v.Path)
+					}
+				}
 				if kind == "Episode" {
 					// The batch summary omits SeriesID and season/episode numbers.
 					// Only the optional episode pass needs a detail RPC.

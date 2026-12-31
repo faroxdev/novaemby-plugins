@@ -37,6 +37,7 @@
   {{if not .Give}}<select class="filter" name="quality" aria-label="分辨率"><option value="">全部画质</option>{{range qualities}}<option {{if eq $.Quality .}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
   <button>查询</button>
 </form>
+{{if and .Give .Peer}}<div class="notice"><a href="{{base}}/friends#permissions-{{.Peer}}">给 {{.Peer}} 按媒体库授权文件</a> · 新入库的视频同步后自动包含</div>{{end}}
 <div class="summary matches">
   <div role="status">
     {{if .Peer}}<strong>{{.Peer}}</strong>{{else}}全部好友{{end}}
@@ -67,11 +68,11 @@
         </div>
         {{if $.Give}}
           <div class="choice">
-            {{if $r.Conflict}}需核对{{else if .Allowed}}<form method="post" hx-post="{{base}}/share/open" hx-target="#action" hx-swap="innerHTML show:top">
+            {{if $r.Conflict}}需核对{{else if .Allowed}}{{if and .ByLibrary (not .Manual)}}<a href="{{base}}/friends#permissions-{{.Name}}">整库已授权</a>{{end}}<form method="post" hx-post="{{base}}/share/open" hx-target="#action" hx-swap="innerHTML show:top">
             <input type="hidden" name="peer" value="{{.Name}}"><input type="hidden" name="id" value="{{$r.ID}}">
-            <button>{{if .Shared}}修改授权{{else}}选择文件{{end}}</button></form>
+            <button>{{if .Manual}}修改单独授权{{else}}单独授权{{end}}</button></form>
             {{else if eq .Reason "配置分享"}}<a href="{{base}}/settings#storage">配置分享</a>{{else}}{{.Reason}}{{end}}
-            {{if .Shared}}{{template "revoke" (dirRow .Name $r.ID)}}{{end}}
+            {{if and .Manual .ByLibrary}}<small>同时有整库授权</small>{{end}}{{if .Manual}}{{template "revoke" (dirRow .Name $r.ID)}}{{end}}
           </div>
         {{else if and .Allowed (not $r.Conflict)}}
           <form class="choice" method="post" hx-post="{{base}}/preview" hx-target="#action" hx-swap="innerHTML show:top" hx-disabled-elt="find button">

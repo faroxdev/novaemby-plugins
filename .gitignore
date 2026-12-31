@@ -9,6 +9,7 @@
 *.db-*
 *.profile.json
 *.pairs.json
+*.friends.json
 *.key
 *.pem
 .env

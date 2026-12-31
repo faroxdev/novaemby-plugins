@@ -1,11 +1,11 @@
 module novamesh
 
-go 1.27.4
+go 1.27.5
 
 require (
 	connectrpc.com/connect v1.21.1
 	github.com/Mzxya/novaemby-plugins v0.0.0-20261230021239-72ff623fa3ec
-	golang.org/x/image v0.32.0
+	golang.org/x/image v0.45.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 )

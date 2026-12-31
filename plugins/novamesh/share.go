@@ -62,6 +62,8 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	}
 	own, d := n.own, n.source
 	pol := n.cfg.policy(name)
+	access := n.cfg.access(pol)
+	version := n.receiverVersion
 	bad := n.status[n.cfg.Name] != ""
 	configured := n.cfg.catalogReady()
 	n.mu.RUnlock()
@@ -104,7 +106,24 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 			episodes = own.episodeVersion
 		}
 		own.Posters = pol.Posters
-		tag := `"` + fingerprint([]any{own.Posters, own.titleVersion, episodes, own.Updating, pol.Episodes, pol.Shares, d != nil}) + `"`
+		own.Offers = map[string]bool{}
+		own.Quality = map[string]string{}
+		if d != nil && len(access.libraries) > 0 {
+			for id, files := range own.files {
+				if own.Titles[id].ID == id && access.offers(files) {
+					own.Offers[id] = true
+				}
+			}
+		}
+		for id, s := range pol.Shares {
+			if _, has := own.Titles[id]; has && d != nil {
+				own.Offers[id] = true
+				if s.Quality != "" {
+					own.Quality[id] = s.Quality
+				}
+			}
+		}
+		tag := `"` + fingerprint([]any{own.Posters, own.titleVersion, episodes, own.Updating, pol.Episodes, own.Offers, own.Quality}) + `"`
 		w.Header().Set("NovaMesh-Updated", own.Updated.UTC().Format(time.RFC3339Nano))
 		w.Header().Set("ETag", tag)
 		if r.Header.Get("If-None-Match") == tag {
@@ -114,34 +133,37 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		if !pol.Episodes {
 			own.Episodes = nil
 		}
-		own.Offers = map[string]bool{}
-		own.Quality = map[string]string{}
-		for id, s := range pol.Shares {
-			if _, has := own.Titles[id]; has && d != nil {
-				own.Offers[id] = true
-				if s.Quality != "" {
-					own.Quality[id] = s.Quality
-				}
-			}
-		}
 		json.NewEncoder(w).Encode(own)
 		return
 	}
 	id := r.URL.Query().Get("id")
-	share, ok := pol.Shares[id]
-	if _, exists := own.Titles[id]; !exists || !ok || d == nil {
+	share, manual := pol.Shares[id]
+	if _, exists := own.Titles[id]; !exists || d == nil || !manual && !access.offers(own.files[id]) {
 		http.NotFound(w, r)
 		return
 	}
-	files, err := manifest(r.Context(), d, share.Dirs)
+	var files []Video
+	var err error
+	if manual {
+		files, err = manifest(r.Context(), d, share.Dirs)
+	} else {
+		files, err = access.manifest(r.Context(), d, own.files[id])
+	}
 	ordered(files)
 	if err != nil || share.Digest != "" && share.Digest != fingerprint(files) {
 		http.Error(w, "unavailable", 503)
 		return
 	}
 	n.mu.RLock()
-	current, ok := n.cfg.policy(name).Shares[id]
-	valid := ok && peer == n.cfg.Peers[name] && fingerprint(current) == fingerprint(share) && n.own.Updated == own.Updated
+	now := n.cfg.policy(name)
+	current, ok := now.Shares[id]
+	valid := peer == n.cfg.Peers[name] && version == n.receiverVersion && n.own.Updated == own.Updated &&
+		n.cfg.catalogReady() && !stale(n.own) && n.status[n.cfg.Name] == "" && ok == manual
+	if manual {
+		valid = valid && fingerprint(current) == fingerprint(share)
+	} else {
+		valid = valid && slices.Equal(n.cfg.activeFileLibraries(now), access.libraries)
+	}
 	n.mu.RUnlock()
 	if !valid {
 		http.NotFound(w, r)
@@ -186,16 +208,14 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pol = n.cfg.policy(name)
+		var e error
 		if op == "policy" {
-			pol.Movie = f.Get("movie")
-			pol.TV = f.Get("tv")
-			pol.Episodes = f.Has("episodes")
-			pol.Posters = f.Has("posters")
+			e = n.saveFriendPolicy(name, f)
 		} else {
 			pol.Shares = maps.Clone(pol.Shares)
 			delete(pol.Shares, id)
+			e = n.cfg.setPolicy(name, pol)
 		}
-		e := n.cfg.setPolicy(name, pol)
 		n.mu.Unlock()
 		if e != nil {
 			result(w, e.Error())
@@ -232,7 +252,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 		if dir == "" {
 			continue
 		}
-		if !cleanDir(dir) || !under(prof.Roots, dir) || len(v.Dirs) >= 100 {
+		if !under(prof.Roots, dir) || len(v.Dirs) >= 100 {
 			result(w, "目录超出允许分享的范围，或超过 100 个目录")
 			return
 		}

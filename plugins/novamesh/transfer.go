@@ -189,7 +189,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		}
 		label := f["target"][i]
 		dir := v.Dirs[label]
-		if v.Digest != f["digest"][i] || !cleanDir(dir) {
+		if v.Digest != f["digest"][i] || !browseDir(dir) {
 			result(w, "目录或文件清单已变化，请重新预览")
 			return
 		}

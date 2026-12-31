@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -221,6 +222,9 @@ func (n *node) acceptPair(w http.ResponseWriter, r *http.Request) {
 }
 
 type peerInfo struct {
+	PolicyKey           string
+	LibraryIDs          []string
+	CanGrant, Suspended bool
 	Policy
 	Name, Status       string
 	Dirs               map[string]string
@@ -229,6 +233,9 @@ type peerInfo struct {
 	Mine, Theirs       int
 }
 
+func (p peerInfo) Granted(id string) bool {
+	return !p.Suspended && slices.Contains(p.FileLibraries, id)
+}
 func (peerInfo) DirectoryPrompt() string { return "沿用本机默认设置" }
 
 type friendView struct {
@@ -246,6 +253,10 @@ func (n *node) showFriends(w http.ResponseWriter, msg string, full bool) {
 	v.Info = map[string]peerInfo{}
 	for name, p := range v.Peers {
 		inf := peerInfo{Policy: n.cfg.policy(name), Name: name, Dirs: n.cfg.Destinations, CanShare: p.grant != "", Titles: n.own.Titles, Status: "等待同步"}
+		inf.PolicyKey = n.policyKey(name)
+		inf.LibraryIDs = n.cfg.prefs.LibraryIDs
+		inf.CanGrant = n.source != nil && len(n.cfg.prefs.Roots) > 0 && n.cfg.catalogReady()
+		inf.Suspended = len(inf.FileLibraries) > 0 && (!inf.CanGrant || len(n.cfg.activeFileLibraries(inf.Policy)) == 0)
 		if msg := n.status[name]; msg != "" {
 			inf.Status = msg
 		} else if b, ok := n.peers[name]; ok {

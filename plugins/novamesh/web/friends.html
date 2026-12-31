@@ -1,5 +1,5 @@
 {{template "start" .Shell}}
-<div class="heading"><div><h1>好友配对</h1><p>双方只能看到彼此选中的媒体库片单。分享文件清单需逐部授权。</p></div></div>
+<div class="heading"><div><h1>好友配对</h1><p>双方只能看到彼此选中的媒体库片单。文件清单可以按好友、按媒体库一次授权。</p></div></div>
 <div id="friends">{{template "friends" .}}</div>
 {{template "finish"}}
 
@@ -57,12 +57,25 @@
 <div class="row-actions"><small>{{$info.Status}}</small>
 {{if $p.URL}}<a href="{{base}}/?peer={{$name}}">{{if $info.Compared}}本机缺少 {{count $info.Mine}} 部{{else}}本机待补{{end}}</a><a href="{{base}}/?view=give&amp;peer={{$name}}">{{if $info.Compared}}好友缺少 {{count $info.Theirs}} 部{{else}}好友待补{{end}}</a>
 <button class="compact" hx-post="{{base}}/peer-sync?peer={{$name}}" hx-target="#friends" hx-disabled-elt="this"><span class="idle">同步好友</span><span class="htmx-indicator">正在同步…</span></button>{{end}}</div>
-<details><summary>共享权限与接收目录 · 已授权文件 {{len $info.Shares}} 部</summary>
-<form class="policy" method="post" hx-post="{{base}}/share/policy" hx-target="#action">
+<details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
+<form class="policy" method="post" hx-post="{{base}}/share/policy" hx-target="find .policy-result">
 <input type="hidden" name="peer" value="{{$name}}">
+<input type="hidden" name="policyKey" value="{{$info.PolicyKey}}">
+{{if $info.CanShare}}
+<fieldset class="file-grants">
+<legend>按媒体库授权文件</legend>
+{{if $info.Suspended}}<p class="notice">分享连接或目录已变化。请核对设置，重新勾选并保存。</p>{{end}}
+{{if $info.CanGrant}}
+<small>允许 {{$name}} 获取所选库中现有和以后同步的视频文件名、大小和 SHA1，可用于秒传。文件名可能包含季集号。取消勾选并保存即可撤销整库授权，单独授权仍保留。</small>
+<div class="grant-grid">{{range $id:=$info.LibraryIDs}}
+<label class="clear"><input type="checkbox" name="fileLibrary" value="{{$id}}" {{if $info.Granted $id}}checked{{end}}><span data-library-id="{{$id}}">媒体库 {{$id}}</span></label>{{end}}</div>
+{{else if not $info.LibraryIDs}}<a href="{{base}}/settings#nova">先选择参与比对的媒体库</a>
+{{else}}<a href="{{base}}/settings#storage">先配置 CD2 只读连接和分享目录</a>{{end}}
+</fieldset>
+{{end}}
 {{if $info.CanShare}}<label class="clear"><input type="checkbox" name="episodes" {{if $info.Episodes}}checked{{end}}>让这位好友查看我的季号和集号，方便比对缺集（需先开启「按单集比对」）</label>{{end}}
 {{if $info.CanShare}}<label class="clear"><input type="checkbox" name="posters" {{if $info.Posters}}checked{{end}}>允许这位好友查看所选库的海报缩略图</label>{{end}}
-{{template "defaults" $info}}<button class="compact">保存偏好</button>
+{{template "defaults" $info}}<div class="policy-result" role="status"></div><button class="compact primary">保存权限与偏好</button>
 </form>
 {{range $id,$s:=$info.Shares}}<div class="summary"><span>{{with index $info.Titles $id}}{{.Name}}{{end}} <code>{{$id}}</code></span>{{template "revoke" (dirRow $name $id)}}</div>{{end}}
 </details></div></div>

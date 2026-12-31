@@ -21,13 +21,13 @@ func mapDir(p Profile, local string) string {
 	for _, m := range p.Rules {
 		if (local == m.From || strings.HasPrefix(local, m.From+"/")) && len(m.From) > best {
 			best = len(m.From)
-			out = m.To + strings.TrimPrefix(local, m.From)
+			out = path.Join(m.To, strings.TrimPrefix(local, m.From))
 		}
 	}
 	if best < 0 {
 		out = local
 	}
-	if !cleanDir(out) || !under(p.Roots, out) {
+	if !under(p.Roots, out) {
 		return ""
 	}
 	return out
@@ -40,7 +40,7 @@ func suggestedDirs(p Profile, dirs []string) []string {
 		}
 	}
 	for _, d := range all {
-		if !slices.ContainsFunc(all, func(x string) bool { return strings.HasPrefix(x, d+"/") }) {
+		if !slices.ContainsFunc(all, func(x string) bool { return x != d && (d == "/" || strings.HasPrefix(x, d+"/")) }) {
 			out = append(out, d)
 		}
 	}
@@ -98,23 +98,30 @@ func sampleSTRM(dir string) string {
 		if !strings.EqualFold(path.Ext(e.Name()), ".strm") || !e.Type().IsRegular() {
 			continue
 		}
-		const limit = 8192
-		info, err := root.Lstat(e.Name())
-		if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-			continue
-		}
-		f, err := root.Open(e.Name())
-		if err != nil {
-			return ""
-		}
-		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, limit+1))
-		if err != nil || len(b) > limit {
-			return ""
-		}
-		return videoPath(string(b))
+		return readSTRM(root, e.Name())
 	}
 	return ""
+}
+
+func readSTRM(root *os.Root, name string) string {
+	const limit = 8192
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return ""
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(b) > limit {
+		return ""
+	}
+	return videoPath(string(b))
 }
 
 func videoPath(raw string) string {
@@ -130,7 +137,7 @@ func videoPath(raw string) string {
 		// Drop credentials, host and query parameters before matching paths.
 		line = u.Path
 	}
-	if !cleanDir(line) || !videoExt.MatchString(line) {
+	if !browseDir(line) || !videoExt.MatchString(line) {
 		return ""
 	}
 	return line
@@ -140,6 +147,9 @@ func videoPath(raw string) string {
 // root component is eligible. Two different matches are not enough to choose.
 func driveDir(target string, roots []string) string {
 	dir := path.Dir(target)
+	if slices.Contains(roots, "/") {
+		return dir
+	}
 	var hit string
 	for i, ch := range dir {
 		if ch != '/' || !under(roots, dir[i:]) {
@@ -151,6 +161,24 @@ func driveDir(target string, roots []string) string {
 		hit = dir[i:]
 	}
 	return hit
+}
+
+// With a key rooted at a subfolder, the STRM still often contains the
+// original mount prefix. Trust an explicit mapping to / for the directory,
+// require the same relative suffix, and match only the target basename.
+func targetMatches(p Profile, local, target, dir string) bool {
+	if driveDir(target, p.Roots) == dir {
+		return true
+	}
+	if !slices.Contains(p.Roots, "/") {
+		return false
+	}
+	for _, m := range p.Rules {
+		if m.To == "/" && (m.From == local || strings.HasPrefix(local, m.From+"/")) && path.Join("/", strings.TrimPrefix(local, m.From)) == dir {
+			return dir == "/" || strings.HasSuffix(path.Dir(target), dir)
+		}
+	}
+	return false
 }
 
 type Suggestion struct {
@@ -169,6 +197,9 @@ func infer(ctx context.Context, d DirectoryReader, p Profile, l Library) (Sugges
 	target := sampleSTRM(a.dir)
 	if target != "" {
 		remote = driveDir(target, p.Roots)
+		if mapped := mapDir(p, a.dir); mapped != "" && targetMatches(p, a.dir, target, mapped) {
+			remote = mapped
+		}
 		if remote == "" {
 			return Suggestion{}, errors.New("样本 STRM 无法唯一匹配已保存的分享目录，请核对目录或手动填写")
 		}

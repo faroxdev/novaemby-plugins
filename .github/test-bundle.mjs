@@ -120,8 +120,10 @@ try {
   const check = page => page.match(/校验码 <b>([^<]+)<\/b>/)[1];
   assert.equal(check(waiting),check(review));
   assert.match(await a.admin("/friends/approve",{id:id(review)}),/配对成功/);
-  await a.admin("/share/policy",{peer:"beta",episodes:"on"});
-  await b.admin("/share/policy",{peer:"alpha",episodes:"on"});
+  for (const [self,peer] of [[a,"beta"],[b,"alpha"]]) {
+    const policyKey = (await self.admin("/friends")).match(/name="policyKey" value="([^"]+)"/)[1];
+    await self.admin("/share/policy",{peer,policyKey,episodes:"on"});
+  }
   for (const [self,other,missing] of [[a,"beta",2],[b,"alpha",1]]) {
     assert.match(await self.admin("/peer-sync?peer="+other,{}),/已同步好友片单/);
     await self.restart();

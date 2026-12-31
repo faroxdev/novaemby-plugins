@@ -2,7 +2,7 @@
 <section class="panel block">
 <div class="summary"><h2>分享《{{.Name}}》给 {{.Peer}}</h2><button class="quiet square" data-dismiss aria-label="关闭">{{template "icon" "x"}}</button></div>
 {{if .Local}}<details><summary>查看本机 STRM 目录</summary>{{range .Local}}<p><code>{{.}}</code></p>{{end}}</details>{{end}}
-<p>{{if .Dirs}}请核对下面的目录，确认作品和版本无误。{{else}}暂时没有可靠映射，请手动选择电影或季目录。{{end}}只列出每个目录直属的视频文件。</p>
+<p>{{if .Dirs}}请核对下面的目录，确认作品和版本无误。{{else}}暂时没有可靠映射，请手动选择电影或季目录。{{end}}会包含每个目录直属的全部视频。选择 / 时也会包含根目录的其他视频，请逐项核对。</p>
 <form method="post" hx-post="{{base}}/share/review" hx-target="#review" hx-disabled-elt="find button[type=submit]">
 <input type="hidden" name="peer" value="{{.Peer}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="formKey" value="{{.FormKey}}">
 <div id="sources">{{range .Dirs}}{{template "sourceRow" .}}{{else}}{{template "sourceRow" ""}}{{end}}</div>
@@ -21,5 +21,5 @@
 <p>只向 {{.Peer}} 分享这 {{len .Files}} 个文件的名称、大小和 SHA1。内容变化后需重新授权。</p>
 <button class="primary">确认授权</button>
 </form>{{end}}
-{{define "revoke"}}<form method="post" hx-post="{{base}}/share/revoke" hx-target="#action" hx-confirm="确认撤销这部作品的共享授权？">
-<input type="hidden" name="peer" value="{{.Name}}"><input type="hidden" name="id" value="{{.Dir}}"><button class="compact">撤销</button></form>{{end}}
+{{define "revoke"}}<form method="post" hx-post="{{base}}/share/revoke" hx-target="#action" hx-confirm="确认撤销这部作品的单独授权？如果还有整库授权，好友仍能读取库内匹配文件。">
+<input type="hidden" name="peer" value="{{.Name}}"><input type="hidden" name="id" value="{{.Dir}}"><button class="compact">撤销单独授权</button></form>{{end}}
