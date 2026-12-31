@@ -23,11 +23,20 @@
     <a href="{{base}}/?peer={{.Peer}}&amp;type={{.Type}}&amp;q={{.Query}}{{if or (eq .Filter "episodes") (eq .Filter "whole")}}&amp;filter={{.Filter}}{{end}}" {{if not .Give}}aria-current="page"{{end}}>本机待补</a>
     <a href="{{base}}/?view=give&amp;peer={{.Peer}}&amp;type={{.Type}}&amp;q={{.Query}}{{if or (eq .Filter "episodes") (eq .Filter "whole")}}&amp;filter={{.Filter}}{{end}}" {{if .Give}}aria-current="page"{{end}}>好友待补</a>
   </div>
+  <div class="board-sync">
+    <time>本机更新于 {{.Updated}}</time>
+    {{if and .Peer (not .Give)}}<button type="button" class="quiet compact" hx-post="{{base}}/peer-sync?peer={{.Peer}}&amp;board=1" hx-swap="none" hx-disabled-elt="this"><span class="idle">同步好友授权</span><span class="htmx-indicator">同步中…</span></button>{{end}}
+  </div>
   {{if .Pairs}}<details class="breakdown"><summary>对比统计</summary>
   {{range .Pairs}}{{template "pairStats" .}}{{end}}</details>{{end}}
 </div>
-<form class="filters" id="filters" method="get" action="{{base}}/" hx-get="{{base}}/rows" hx-target="#board" hx-trigger="submit, change from:select.filter" hx-sync="#board:replace">
-  <div class="inset">{{template "icon" "search"}}<input type="search" name="q" value="{{.Query}}" placeholder="片名、年份或 TMDB ID" aria-label="关键词"></div>
+<form class="filters" id="filters" method="get" action="{{base}}/" hx-get="{{base}}/rows" hx-target="#board" hx-trigger="submit" hx-sync="#board:replace">
+  <div class="inset">
+    <input type="search" name="q" value="{{.Query}}" placeholder="片名、年份或 TMDB ID" aria-label="关键词">
+    <button class="quiet square" aria-label="搜索" title="搜索">{{template "icon" "search"}}</button>
+  </div>
+  <button id="filter-toggle" type="button" aria-expanded="false" aria-controls="filter-fields">{{template "icon" "settings-2"}}筛选</button>
+  <div id="filter-fields">
   {{if gt (len .Peers) 1}}<select class="filter" name="peer" aria-label="选择好友">{{if not .Give}}<option value="">全部好友</option>{{end}}{{range .Peers}}<option {{if eq $.Peer .}}selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input type="hidden" name="peer" value="{{.Peer}}">{{end}}
   {{if .Give}}<input type="hidden" name="view" value="give">{{end}}
   <select class="filter" name="type" aria-label="类型"><option value="">电影和剧集</option><option value="movie" {{if eq .Type "movie"}}selected{{end}}>电影</option><option value="tv" {{if eq .Type "tv"}}selected{{end}}>剧集</option></select>
@@ -35,32 +44,36 @@
   {{if .Give}}<option value="shared" {{if eq .Filter "shared"}}selected{{end}}>已授权</option>
   {{else}}<option value="ready" {{if eq .Filter "ready"}}selected{{end}}>可转存</option><option value="blocked" {{if eq .Filter "blocked"}}selected{{end}}>暂不可用</option>{{end}}
   </select>
-  {{if not .Give}}<select class="filter" name="quality" aria-label="分辨率"><option value="">全部画质</option>{{range qualities}}<option {{if eq $.Quality .}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
-  <button>查询</button>
+  {{if not .Give}}<select class="filter" name="quality" aria-label="分辨率" title="选择画质，默认转存全部匹配版本"><option value="">转存全部版本</option>{{range qualities}}<option {{if eq $.Quality .}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+  <button class="apply-filters">应用筛选</button>
+  </div>
 </form>
+<small class="filter-context">{{if .Peer}}{{.Peer}} · {{end}}{{if .Type}}{{if eq .Type "movie"}}电影{{else}}剧集{{end}} · {{end}}{{if .Filter}}{{if eq .Filter "whole"}}整部缺失{{else if eq .Filter "episodes"}}只看缺集{{else if eq .Filter "shared"}}已授权{{else if eq .Filter "ready"}}可转存{{else}}暂不可用{{end}} · {{end}}{{if .Give}}好友待补{{else if .Quality}}转存 {{.Quality}}{{else}}转存全部匹配版本{{end}}</small>
 {{if and .Give .Peer}}<div class="notice"><a href="{{base}}/friends#permissions-{{.Peer}}">给 {{.Peer}} 按媒体库授权文件</a> · 新入库的视频同步后自动包含</div>{{end}}
-<div class="summary matches">
+<div class="matches board-controls">
   {{if not .Give}}{{template "batch" false}}
-  <label class="queue-options" {{if not .HasDestinations}}hidden{{end}}>
-  <select id="queue-target" name="target" hx-preserve="true" aria-label="接收目录" {{if le (len .Destinations) 1}}hidden{{end}}><option value="">默认接收目录</option>{{range $label,$dir:=.Destinations}}<option value="{{$label}}">{{$label}} · {{$dir}}</option>{{end}}</select>
-  <small>未筛画质时转存全部匹配版本</small></label>{{end}}
-  <div role="status">
+  {{if and (gt .Pages 1) .Pickable}}
+    <button type="button" class="quiet compact" id="select-results" data-quality="{{.Quality}}" data-url="{{base}}/rows?select=1&amp;q={{.Query}}&amp;peer={{.Peer}}&amp;type={{.Type}}&amp;filter={{.Filter}}&amp;quality={{.Quality}}" title="按当前筛选跨页选择可转存的作品，保留已选来源">{{if gt .Pickable selectionLimit}}选前 {{selectionLimit}} 部{{else}}跨页全选 {{.Pickable}} 部{{end}}</button>
+  {{end}}{{end}}
+  <div role="status" class="result-count">
     {{if not .Pairs}}等待同步{{else if or .Query .Type .Filter .Quality}}找到 {{count .Total}} 部 <a hx-get="{{base}}/rows?peer={{.Peer}}{{if .Give}}&amp;view=give{{end}}" hx-target="#board" hx-sync="#board:replace" href="{{base}}/?peer={{.Peer}}{{if .Give}}&amp;view=give{{end}}">清除筛选</a>
     {{else}}{{if .Movies}}<span class="metric">{{count .Movies}} 部电影</span>{{end}}{{if .WholeSeries}} <span class="metric">{{count .WholeSeries}} 部整剧</span>{{end}}{{if .Missing}} <span class="metric">{{count .Missing}} 部剧缺集</span>{{end}}{{end}}
   </div>
-  {{if and .Peer (not .Give)}}<button type="button" class="compact" hx-post="{{base}}/peer-sync?peer={{.Peer}}&amp;board=1" hx-swap="none" hx-disabled-elt="this"><span class="idle">同步好友授权</span><span class="htmx-indicator">同步中…</span></button>{{end}}
-  <time>本机更新于 {{.Updated}}</time>{{if .Rows}}<button type="button" class="quiet compact" id="switch-layout" aria-controls="works">{{if .ListView}}显示海报{{else}}显示列表{{end}}</button>{{end}}
+  {{if not .Give}}<div class="queue-options">
+    <select id="queue-target" name="target" hx-preserve="true" aria-label="接收目录" {{if le (len .Destinations) 1}}hidden{{end}}><option value="">默认接收目录</option>{{range $label,$dir:=.Destinations}}<option value="{{$label}}">{{$label}} · {{$dir}}</option>{{end}}</select>
+  </div>{{end}}
+  {{if .Rows}}<button type="button" class="quiet compact" id="switch-layout" aria-controls="works">{{if .ListView}}显示海报{{else}}显示列表{{end}}</button>{{end}}
 </div>
 {{if .Rows}}<div class="catalog{{if .ListView}} list{{end}}" id="works">
   {{range .Rows}}
   <article class="record">
-    <button type="button" class="cover" aria-label="查看《{{.Name}}》详情" data-title="{{.Name}}" data-info="{{kind .ID}}{{if .Year}} · {{.Year}}{{end}} · TMDB {{.ID}}">
+    <button type="button" class="cover" {{if .Conflict}}data-no-cover="来源年份不一致，已跳过封面"{{else if and (not $.Give) (not .PosterPeers)}}data-no-cover="当前来源未共享海报"{{end}} aria-label="查看《{{.Name}}》详情" data-title="{{.Name}}" data-info="{{kind .ID}}{{if .Year}} · {{.Year}}{{end}} · TMDB {{.ID}}">
       <span class="no-art">{{if eq (kind .ID) "电影"}}{{template "icon" "film"}}{{else}}{{template "icon" "tv"}}{{end}}<strong>{{.Name}}</strong>{{if .Year}}<span>{{.Year}}</span>{{end}}</span>
       {{if and (not .Conflict) (or .ItemID .LocalPoster .PosterPeers)}}
       <img alt="" width="360" height="540" decoding="async" loading="lazy"
         {{if .ItemID}}src="/emby/Items/{{.ItemID}}/Images/Primary?MaxWidth=360&amp;MaxHeight=540&amp;Quality=84"
           {{if or .LocalPoster .PosterPeers}}data-fallback="{{base}}/poster?id={{.ID}}{{range .PosterPeers}}&amp;peer={{.}}{{end}}"{{end}}
-        {{else}}src="{{base}}/poster?id={{.ID}}{{range .PosterPeers}}&amp;peer={{.}}{{end}}"{{end}}>
+        {{else}}data-fallback="{{base}}/poster?id={{.ID}}{{range .PosterPeers}}&amp;peer={{.}}{{end}}"{{end}}>
       {{end}}
     </button>
     <div class="caption"><button type="button" title="{{.Name}}" aria-label="查看{{.Name}}详情">{{.Name}}</button><span>{{kind .ID}}{{if .Year}} · {{.Year}}{{end}}</span></div>
@@ -95,6 +108,7 @@
 <dialog id="work-detail" aria-labelledby="work-title">
   <div class="summary"><h2 id="work-title"></h2><form method="dialog"><button class="quiet square" aria-label="关闭详情">{{template "icon" "x"}}</button></form></div>
   <small id="work-info"></small><div id="work-body"></div>
+  <div id="poster-info" hidden><small></small><button type="button" class="quiet compact" id="retry-cover">重试封面</button></div>
 </dialog>
 {{else}}
   <div class="panel empty">{{if and (eq .Filter "episodes") (not .HasEpisodes)}}尚未比对单集。请双方启用「按单集比对」，并请好友授权季集编号后再同步。{{else if or .Query .Type .Filter .Quality}}没有符合筛选条件的作品。{{else if not .Pairs}}尚无可比对的好友片单，请先同步好友。{{else}}所选范围内没有发现差异。{{end}}</div>
@@ -133,17 +147,17 @@
 {{end}}
 
 {{define "batch"}}
-<div id="batch" data-limit="{{batchLimit}}" hidden>
+<div id="batch" data-limit="{{if .}}{{batchLimit}}{{else}}{{selectionLimit}}{{end}}" hidden>
   <label class="choice" title="{{if .}}每部只选最近一条未完成记录{{else}}多位好友可选时，保留已选来源，其余按显示顺序选第一位{{end}}"><input id="select-page" type="checkbox" autocomplete="off">本页全选</label>
   <div id="batch-tools" hidden>
-    <details id="selected"><summary aria-live="polite"></summary><div class="panel"><small>{{if .}}同一作品只选一条记录，默认选最近的。{{else}}每部只选一位好友，全选时优先保留手动选择。{{end}}</small><ul></ul></div></details>
+    <details id="selected"><summary aria-live="polite"></summary><div class="panel"><small>{{if .}}同一作品只选一条记录，默认选最近的。{{else}}每部保留一个来源，优先使用手动选择。后台按每批最多 {{batchLimit}} 部依次转存。{{end}}</small><ul></ul></div></details>
     <button type="button" class="quiet compact" id="clear-batch">清空</button>
+    {{if not .}}<small id="batch-quality"></small><select id="batch-target" aria-label="批量接收目录" hidden></select>{{end}}
     <form id="batch-form" method="post" {{if .}}hx-post="{{base}}/preview" hx-sync="#action:replace" hx-target="#action" hx-swap="innerHTML show:top"{{else}}hx-post="{{base}}/queue" hx-include="#queue-target" hx-target="#queue-result" hx-swap="innerHTML show:none"{{end}} hx-disabled-elt="find button">
-      <div id="batch-fields" hidden></div>
-      <button id="batch-submit" class="primary compact"><span class="idle">{{if .}}批量核对{{else}}批量加入任务{{end}}</span><span class="htmx-indicator">核对中…</span></button>
+      <button id="batch-submit" class="primary compact"><span class="idle">{{if .}}批量核对{{else}}批量加入任务{{end}}</span><span class="htmx-indicator">{{if .}}核对中…{{else}}加入中…{{end}}</span></button>
     </form>
+    <span id="batch-note" role="status"></span>
   </div>
-  <span id="batch-note" role="status"></span>
 </div>
 {{end}}
 
@@ -182,5 +196,5 @@
 {{define "message"}}<div class="notice">{{.}}<button type="button" aria-label="关闭提示" class="quiet square" data-dismiss>{{template "icon" "x"}}</button></div>{{end}}
 
 {{define "queued"}}
-<div class="notice saved" data-queued="{{range .IDs}}{{.}} {{end}}">已加入 {{len .IDs}} 部作品 <a href="{{base}}/tasks#job-{{.Key}}">查看任务</a><button class="quiet square" aria-label="关闭" data-dismiss>{{template "icon" "x"}}</button></div>
+<div class="notice saved" data-queued="{{range .IDs}}{{.}} {{end}}">已加入 {{len .IDs}} 部作品{{if gt .Batches 1}}，分 {{.Batches}} 批执行{{end}} <a href="{{base}}/tasks{{if eq .Batches 1}}#job-{{.Key}}{{end}}">查看任务</a><button class="quiet square" aria-label="关闭" data-dismiss>{{template "icon" "x"}}</button></div>
 {{end}}

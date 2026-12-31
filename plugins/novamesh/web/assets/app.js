@@ -56,7 +56,7 @@ if (appBase) {
       code === 401 ? "管理员会话或验证信息已过期（401），请刷新 NovaEmby 后重试。" :
       code === 403 ? "请求被拒绝（403），请确认已使用管理员账号登录。" :
       `请求失败（HTTP ${code}），请检查插件运行状态。`;
-    if (detail.target.id === "board") {
+    if (detail.target.id === "board" || detail.target.id === "queue-result") {
       detail.target.querySelector(".request-error")?.remove();
       detail.target.prepend(error);
     } else if (progress.has(detail.target.id)) detail.target.replaceChildren(error);
@@ -434,16 +434,89 @@ function restoreLayout() {
   } catch {}
 }
 
-// A missing native image can fall back to the scoped thumbnail endpoint.
-// No credentials or image URLs leave the current origin.
+// The host shares a small request pool between admin pages and peer routes.
+// Fetch only nearby plugin thumbnails, leaving room for navigation and jobs.
+let coverSession = new AbortController();
+let coverActive = 0;
+const waitingCovers = new Set();
+const coverObserver = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (isIntersecting && target.isConnected && target.dataset.art === "waiting") waitingCovers.add(target);
+    else waitingCovers.delete(target);
+  }
+  drainCovers();
+}, {rootMargin:"160px"});
+
+function resetCovers() {
+  coverSession.abort();
+  coverSession = new AbortController();
+  waitingCovers.clear();
+  coverObserver.disconnect();
+  document.querySelectorAll(".cover img").forEach(img => {
+    if (["waiting", "loading"].includes(img.dataset.art)) delete img.dataset.art;
+    showCover(img);
+  });
+}
+
 function showCover(img) {
-  if (!img.matches(".cover img") || !img.complete) return;
+  if (!img.matches(".cover img") || !img.complete || !img.isConnected) return;
   if (img.naturalWidth) {
     img.classList.add("loaded");
-  } else if (img.dataset.fallback) {
-    img.src = img.dataset.fallback;
-    delete img.dataset.fallback;
+    img.dataset.art = "loaded";
+  } else if (img.dataset.fallback && !img.dataset.art) {
+    img.dataset.art = "waiting";
+    coverObserver.observe(img);
+  } else if (!img.dataset.fallback && !img.dataset.art) {
+    img.dataset.art = "missing";
+    img.dispatchEvent(new Event("coverfailed"));
   }
+}
+
+function drainCovers() {
+  while (coverActive < 3 && waitingCovers.size) {
+    const img = waitingCovers.values().next().value;
+    waitingCovers.delete(img);
+    coverObserver.unobserve(img);
+    if (!img.isConnected) continue;
+    coverActive++;
+    img.dataset.art = "loading";
+    loadCover(img, coverSession.signal).finally(() => {
+      coverActive--;
+      drainCovers();
+    });
+  }
+}
+
+async function loadCover(img, signal) {
+  for (const delay of [0, 400, 1200]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (signal.aborted || !img.isConnected) return;
+    try {
+      const response = await fetch(img.dataset.fallback, {signal, mode:"same-origin", redirect:"error"});
+      if (response.status === 429 || response.status >= 500) continue;
+      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/jpeg")) {
+        img.dataset.art = response.headers.get("NovaMesh-Poster") === "no-image" ? "no-image" : "missing";
+        break;
+      }
+      const blob = await response.blob();
+      if (signal.aborted || !img.isConnected) return;
+      if (!blob.size || blob.size > 256 * 1024) break;
+      const url = URL.createObjectURL(blob);
+      try {
+        img.loading = "eager";
+        img.src = url;
+        await img.decode();
+        showCover(img);
+        return;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      if (signal.aborted) return;
+    }
+  }
+  if (img.dataset.art === "loading") img.dataset.art = "busy";
+  img.dispatchEvent(new Event("coverfailed"));
 }
 for (const type of ["load", "error"]) {
   document.addEventListener(type, event => {
@@ -473,7 +546,7 @@ function initWorkspace() {
   showPermissions();
   restoreLayout();
   updateBatch();
-  document.querySelectorAll(".cover img").forEach(showCover);
+  resetCovers();
 }
 initWorkspace();
 document.addEventListener("htmx:afterSwap", event => {
@@ -490,6 +563,18 @@ document.addEventListener("htmx:afterSwap", event => {
 document.addEventListener("click", event => {
   if (event.target.closest("#jobs-refresh")) {
     byID("jobs-refresh").href = location.pathname + location.search;
+  }
+  const filters = event.target.closest("#filter-toggle");
+  if (filters) {
+    const open = filters.getAttribute("aria-expanded") === "true";
+    filters.setAttribute("aria-expanded", String(!open));
+    if (open) {
+      // Discard unapplied mobile filters without discarding the search text.
+      for (const field of filters.form.querySelectorAll("select")) {
+        field.selectedIndex = Math.max(0, [...field.options].findIndex(option => option.defaultSelected));
+      }
+    }
+    return;
   }
   if (event.target.closest("#switch-layout")) {
     const list = !byID("works").classList.contains("list");
@@ -522,15 +607,36 @@ document.addEventListener("click", event => {
   body.append(sources);
   dialog.showModal();
   const image = cover.querySelector("img");
+  const info = byID("poster-info");
+  const retry = byID("retry-cover");
+  function showFailure() {
+    const reason = image?.dataset.art;
+    info.querySelector("small").textContent = reason === "busy" ? "封面请求暂时失败" :
+      reason === "no-image" ? "好友端未读到可共享的本地海报。仅保存在 NovaEmby 缓存中的图片无法共享。" :
+      cover.dataset.noCover || "未获取到可用的海报缩略图";
+    retry.hidden = !image?.dataset.fallback;
+    info.hidden = false;
+  }
+  info.hidden = true;
+  if (!image || ["busy","missing","no-image"].includes(image.dataset.art)) showFailure();
   if (image) {
+    image.addEventListener("coverfailed", showFailure);
+    retry.onclick = () => {
+      info.hidden = true;
+      image.dataset.art = "waiting";
+      waitingCovers.add(image);
+      drainCovers();
+    };
     // Reuse the card's request, even when the thumbnail arrives after opening.
     const attach = () => {
-      if (dialog.open && sources.parentElement === body) body.prepend(image);
+      if (dialog.open && sources.parentElement === body) {info.hidden = true; body.prepend(image);}
     };
     if (image.classList.contains("loaded")) attach();
     else image.addEventListener("load", attach, {once:true});
     dialog.addEventListener("close", () => {
       image.removeEventListener("load", attach);
+      image.removeEventListener("coverfailed", showFailure);
+      retry.onclick = null;
       if (image.parentElement === body) cover.append(image);
     }, {once:true});
   }
@@ -571,14 +677,30 @@ function updateBatch(note = "") {
   if (!selected.size) menu.open = false;
   menu.querySelector("summary").textContent = "已选 " + selected.size + " / " + bar.dataset.limit;
   byID("batch-note").textContent = note;
-  const list = menu.querySelector("ul");
-  const fields = byID("batch-fields");
-  fields.replaceChildren();
-  list.replaceChildren();
+  const directory = byID("queue-target");
+  const batchTarget = byID("batch-target");
+  if (directory && batchTarget) {
+    if (!batchTarget.options.length && !directory.hidden) {
+      batchTarget.replaceChildren(...[...directory.options].map(option => option.cloneNode(true)));
+      batchTarget.hidden = false;
+    }
+    batchTarget.value = directory.value;
+    const qualities = new Set([...selected.values()].map(item => item.quality || "全部匹配版本"));
+    byID("batch-quality").textContent = qualities.size === 1 ? [...qualities][0] : "按各自所选画质";
+  }
+  const pick = byID("select-results");
+  if (pick) pick.disabled = selected.size >= Number(bar.dataset.limit);
+  if (menu.open) renderSelection(menu);
+  else menu.querySelector("ul").replaceChildren();
+}
+
+// Avoid building hundreds of controls on every click or page change.
+function renderSelection(menu) {
+  const list = document.createDocumentFragment();
   for (const [work, {choice, title, quality, previous}] of selected) {
     const row = document.createElement("li");
     const name = document.createElement("span");
-    name.textContent = [title, choice.split(":")[0], quality].filter(Boolean).join(" · ");
+    name.textContent = [title, choice.split(":")[0], quality || (previous ? "" : "全部版本")].filter(Boolean).join(" · ");
     const remove = document.createElement("button");
     remove.className = "quiet compact";
     remove.type = "button";
@@ -587,14 +709,42 @@ function updateBatch(note = "") {
     remove.setAttribute("aria-label", "移除 " + title);
     row.append(name, remove);
     list.append(row);
-    for (const [name, value] of Object.entries({choice, quality, previous})) {
-      if (value === undefined) continue;
-      const field = document.createElement("input");
-      field.type = "hidden";
-      field.name = name;
-      field.value = value;
-      fields.append(field);
+  }
+  menu.querySelector("ul").replaceChildren(list);
+}
+document.addEventListener("toggle", ({target}) => {
+  if (target.id === "selected" && target.open) renderSelection(target);
+}, true);
+document.addEventListener("htmx:configRequest", ({detail}) => {
+  if (detail.elt.id !== "batch-form") return;
+  for (const {choice, quality, previous} of selected.values()) {
+    detail.formData.append("choice", choice);
+    if (quality !== undefined) detail.formData.append("quality", quality);
+    if (previous) detail.formData.append("previous", previous);
+  }
+});
+async function selectResults(button) {
+  const version = selectionVersion;
+  const label = button.textContent;
+  const limit = Number(byID("batch").dataset.limit);
+  button.disabled = true;
+  button.textContent = "选取中…";
+  try {
+    const response = await fetch(button.dataset.url, {signal:AbortSignal.timeout(15000)});
+    if (!response.ok) throw new Error();
+    const picks = await response.json();
+    if (!button.isConnected || version !== selectionVersion) return;
+    for (const {ID, Name, Peer} of picks) {
+      if (selected.size === limit) break;
+      if (!selected.has(ID)) selected.set(ID, {choice:Peer + ":" + ID, title:Name, quality:button.dataset.quality});
     }
+    selectionChanged();
+    if (!picks.length) button.textContent = "暂无可转存作品";
+  } catch {
+    if (button.isConnected) button.textContent = "选取失败，重试";
+  } finally {
+    if (button.textContent === "选取中…") button.textContent = label;
+    button.disabled = selected.size >= limit;
   }
 }
 function selectionChanged(limited = false) {
@@ -603,6 +753,8 @@ function selectionChanged(limited = false) {
   updateBatch(limited ? "已达上限，请分批处理" : "");
 }
 document.addEventListener("change", ({target}) => {
+  if (target.id === "batch-target") byID("queue-target").value = target.value;
+  if (target.id === "queue-target") byID("batch-target").value = target.value;
   if (target.matches(".batch")) {
     if (!target.checked) selected.delete(target.dataset.work);
     selectionChanged(target.checked && !chooseSource(target));
@@ -620,6 +772,7 @@ document.addEventListener("change", ({target}) => {
 document.addEventListener("click", ({target}) => {
   const menu = byID("selected");
   if (menu?.open && !menu.contains(target)) menu.open = false;
+  if (target.id === "select-results") return selectResults(target);
   if (target.id === "clear-batch") selected.clear();
   else if (target.dataset.removeWork) selected.delete(target.dataset.removeWork);
   else return;
@@ -654,12 +807,15 @@ document.addEventListener("htmx:afterSettle", ({target}) => {
   }
 });
 document.addEventListener("htmx:afterSwap", ({target}) => {
-  if (target.id === "board") restoreLayout();
+  if (target.id === "board") { restoreLayout(); resetCovers(); }
   if (target.id === "board" || target.id === "jobs") updateBatch();
   if (target.id === "queue-result") {
     const notice = target.querySelector("[data-queued]");
     if (!notice) return;
+    selectionVersion++;
     const queued = new Set(notice.dataset.queued.trim().split(" "));
+    const pick = byID("select-results");
+    if (pick) pick.textContent = "跨页选择";
     for (const id of queued) selected.delete(id);
     for (const input of document.querySelectorAll("#works .batch")) {
       if (!queued.has(input.dataset.work)) continue;
@@ -745,4 +901,5 @@ document.addEventListener("change", ({target}) => {
     if (target === type) filter.value = "";
     else type.value = "tv";
   }
+  if (!byID("filter-toggle").offsetWidth) target.form.requestSubmit();
 }, true);

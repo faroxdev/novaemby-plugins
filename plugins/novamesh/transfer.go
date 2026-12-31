@@ -98,7 +98,10 @@ func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) 
 }
 func result(w http.ResponseWriter, msg string) { render(w, "message", msg) }
 
-const batchLimit = 30
+const (
+	selectionLimit = 500 // Direct queue submissions contain only IDs and preferences.
+	batchLimit     = 30  // Worker jobs and manual retry previews resolve manifests.
+)
 
 type batchPreview struct {
 	Items   []Preview
@@ -203,11 +206,15 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	previous, qualities := f["previous"], f["quality"]
-	if direct && (len(previous) > 0 || len(qualities) != len(ids) || len(f["target"]) > 1) || len(ids) == 0 || len(ids) > batchLimit || len(peers) != len(ids) ||
+	limit := batchLimit
+	if direct {
+		limit = selectionLimit
+	}
+	if direct && (len(previous) > 0 || len(qualities) != len(ids) || len(f["target"]) > 1) || len(ids) == 0 || len(ids) > limit || len(peers) != len(ids) ||
 		len(previous) > 0 && (len(previous) != len(ids) || slices.Contains(previous, "")) ||
 		len(qualities) > 1 && len(qualities) != len(ids) ||
 		submit && (len(f["digest"]) != len(ids) || len(f["target"]) != len(ids)) {
-		result(w, "请选择 1–30 部作品，每部选择一位好友")
+		result(w, fmt.Sprintf("请选择 1–%d 部作品，每部选择一位好友", limit))
 		return
 	}
 	var batch batchPreview
@@ -228,7 +235,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 		v, err := n.transferPlan(r.Context(), id, peers[i], !direct)
 		if direct {
 			if err != nil {
-				result(w, err.Error())
+				result(w, fmt.Sprintf("《%s》 · %s", cmp.Or(v.Name, id), err))
 				return
 			}
 			q := qualities[i]
@@ -314,9 +321,10 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		render(w, "queued", struct {
-			Key string
-			IDs []string
-		}{j.Key, ids})
+			Key     string
+			IDs     []string
+			Batches int
+		}{j.Key, ids, (len(ids) + batchLimit - 1) / batchLimit})
 		return
 	}
 	if !submit {

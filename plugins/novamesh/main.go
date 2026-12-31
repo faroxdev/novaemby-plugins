@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -25,13 +26,14 @@ import (
 var web embed.FS
 
 var views = template.Must(template.New("app").Funcs(template.FuncMap{
-	"batchLimit":    func() int { return batchLimit },
-	"base":          func() string { return meshPath },
-	"brandName":     func() string { return manifestInfo.Name },
-	"pluginVersion": func() string { return manifestInfo.Version },
-	"resolution":    quality,
-	"qualities":     func() []string { return []string{"4K", "1080p", "720p", "未知"} },
-	"dirRow":        func(k, v string) map[string]string { return map[string]string{"Name": k, "Dir": v} },
+	"batchLimit":     func() int { return batchLimit },
+	"selectionLimit": func() int { return selectionLimit },
+	"base":           func() string { return meshPath },
+	"brandName":      func() string { return manifestInfo.Name },
+	"pluginVersion":  func() string { return manifestInfo.Version },
+	"resolution":     quality,
+	"qualities":      func() []string { return []string{"4K", "1080p", "720p", "未知"} },
+	"dirRow":         func(k, v string) map[string]string { return map[string]string{"Name": k, "Dir": v} },
 	"count": func(n int) string {
 		s := fmt.Sprint(n)
 		for i := len(s) - 3; i > 0; i -= 3 {
@@ -382,7 +384,13 @@ type Shell struct {
 
 func (n *node) shell(active string) Shell { return Shell{n.cfg.alias(), active} }
 
+type boardPick struct {
+	ID, Name, Peer string
+}
+
 type Page struct {
+	Pickable     int
+	Picks        []boardPick
 	Destinations map[string]string
 	State        SyncView
 	Pairs        []Comparison
@@ -535,6 +543,9 @@ func (n *node) page(r *http.Request) Page {
 	n.mu.RUnlock()
 	sort.Strings(v.Issues)
 	v.PageNo, _ = strconv.Atoi(q.Get("page"))
+	if r.URL.Path == "/rows" && q.Get("select") == "1" {
+		v.Picks = []boardPick{}
+	}
 	v.fillRows(own, peers, n.tasks.pending())
 	return v
 }
@@ -544,8 +555,9 @@ func (n *node) page(r *http.Request) Page {
 func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]string) {
 	type candidate struct {
 		Title
-		count                                int
-		available, shared, missing, conflict bool
+		count                     int
+		first                     int32
+		shared, missing, conflict bool
 	}
 	largest, total := 0, 0
 	for _, p := range peers {
@@ -569,7 +581,7 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		}
 		return false
 	}
-	for _, p := range peers {
+	for iPeer, p := range peers {
 		have, more := own.Titles, p.library.Titles
 		if v.Give {
 			have, more = more, have
@@ -597,7 +609,9 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			x := &items[i]
 			x.count++
 			x.conflict = x.conflict || conflict(x.Title, t) || conflict(have[id], t)
-			x.available = x.available || src.Allowed
+			if x.first == 0 && src.Allowed {
+				x.first = int32(iPeer + 1)
+			}
 		}
 	}
 	query := strings.ToLower(strings.TrimSpace(v.Query))
@@ -614,7 +628,7 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		if x.missing {
 			v.Missing++
 		}
-		ready := x.available && !x.conflict
+		ready := x.first != 0 && !x.conflict
 		switch {
 		case v.Filter == "whole" && x.missing, v.Filter == "episodes" && !x.missing,
 			v.Filter == "ready" && !ready, v.Filter == "blocked" && ready,
@@ -624,6 +638,9 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			continue
 		case query != "" && !strings.Contains(strings.ToLower(x.Name+" "+strconv.Itoa(x.Year)+" "+x.ID), query):
 			continue
+		}
+		if ready && !v.Give {
+			v.Pickable++
 		}
 		filtered = append(filtered, x)
 	}
@@ -636,14 +653,30 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	const pageSize = batchLimit
+	// Cross-page selection follows the same filters and order as the board.
+	// Only send the first allowed source. No covers, paths or episode lists.
+	if v.Picks != nil {
+		if !v.Give {
+			for _, x := range filtered {
+				if x.first == 0 || x.conflict {
+					continue
+				}
+				v.Picks = append(v.Picks, boardPick{x.ID, x.Name, peers[x.first-1].name})
+				if len(v.Picks) == selectionLimit {
+					break
+				}
+			}
+		}
+		return
+	}
+	const pageSize = 30
 	v.Total = len(filtered)
 	v.Pages = max(1, (v.Total+pageSize-1)/pageSize)
 	v.PageNo = min(v.Pages, max(v.PageNo, 1))
 	v.Prev, v.Next = v.PageNo-1, v.PageNo+1
 	artwork := 0
 	for _, x := range filtered[(v.PageNo-1)*pageSize : min(v.PageNo*pageSize, v.Total)] {
-		r := &Row{Title: x.Title, Available: x.available, Conflict: x.conflict, LocalPoster: len(own.paths[x.ID]) > 0, Sources: make([]Source, 0, x.count)}
+		r := &Row{Title: x.Title, Available: x.first != 0, Conflict: x.conflict, LocalPoster: len(own.paths[x.ID]) > 0, Sources: make([]Source, 0, x.count)}
 		for _, p := range peers {
 			missing, ok := p.gaps[x.ID]
 			if now, changed := p.resolved[x.ID]; changed {
@@ -701,6 +734,11 @@ func (n *node) routes() http.Handler {
 	admin.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { render(w, "index.html", n.page(r)) })
 	admin.HandleFunc("GET /rows", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if q.Get("select") == "1" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			json.NewEncoder(w).Encode(n.page(r).Picks)
+			return
+		}
 		for k, v := range q {
 			if len(v) == 1 && v[0] == "" {
 				q.Del(k)
@@ -738,7 +776,7 @@ func (n *node) routes() http.Handler {
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
 		mux.ServeHTTP(w, r)
 	}))
 }

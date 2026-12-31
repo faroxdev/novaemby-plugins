@@ -182,25 +182,35 @@ func (s *taskStore) save(j Job) error {
 	j.Updated = time.Now()
 	return s.persist(j)
 }
-func (s *taskStore) persist(j Job) error {
-	raw, e := json.Marshal(j)
-	if e != nil {
-		return e
+
+// A selection may create several jobs. A single SQLite statement commits
+// all of them before any become visible to the worker or the task page.
+func (s *taskStore) persist(jobs ...Job) error {
+	snapshots := make([]Job, len(jobs))
+	args := make([]any, 0, 2*len(jobs))
+	for i, j := range jobs {
+		raw, err := json.Marshal(j)
+		if err != nil {
+			return err
+		}
+		if err = json.Unmarshal(raw, &snapshots[i]); err != nil {
+			return err
+		}
+		args = append(args, j.Key, raw)
 	}
 	if s.db != nil {
-		if _, e = s.db.Exec("INSERT OR REPLACE INTO tasks(id,body) VALUES(?,?)", j.Key, raw); e != nil {
+		stmt := "INSERT OR REPLACE INTO tasks(id,body) VALUES(?,?)" + strings.Repeat(",(?,?)", len(jobs)-1)
+		if _, err := s.db.Exec(stmt, args...); err != nil {
 			return errors.New("任务记录写入失败，已停止，请检查 CD2")
 		}
-	}
-	var snap Job
-	if e = json.Unmarshal(raw, &snap); e != nil {
-		return e
 	}
 	if s.list == nil {
 		s.list = map[string]Job{}
 	}
+	for _, snap := range snapshots {
+		s.list[snap.Key] = snap
+	}
 	s.revision++
-	s.list[j.Key] = snap
 	return nil
 }
 func (s *taskStore) update(j Job) error { s.mu.Lock(); defer s.mu.Unlock(); return s.save(j) }
@@ -299,22 +309,43 @@ func (n *node) enqueue(j Job) error {
 	s := &n.tasks
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ids := make(map[string]bool, len(j.Works))
+	for _, w := range j.Works {
+		if ids[w.ID] {
+			return errors.New("同一作品请选择一个来源")
+		}
+		ids[w.ID] = true
+	}
 	for _, o := range s.list {
 		if !o.Active() && o.State != "待入库" {
 			continue
 		}
 		for _, a := range o.Works {
-			for _, b := range j.Works {
-				if a.Receipt == "" && a.ID == b.ID {
-					return errors.New("已有执行中或待入库的任务，请先检查任务记录")
-				}
+			if a.Receipt == "" && ids[a.ID] {
+				return fmt.Errorf("《%s》已有执行中或待入库的任务，请先检查任务记录", a.Name)
 			}
 		}
 	}
-	if e := s.save(j); e != nil {
-		return e
+	if len(j.Works) == 0 || len(j.Works) > selectionLimit {
+		return errors.New("请选择有效的作品数量")
 	}
-	s.queue = append(s.queue, j)
+	// Keep the same preflight, timeout and memory limits for each worker job.
+	var jobs []Job
+	j.Updated = time.Now()
+	for works := range slices.Chunk(j.Works, batchLimit) {
+		part := j
+		part.Works = works
+		if len(jobs) > 0 {
+			part.Key = key()
+			// Task history sorts newest first. Keep siblings in submission order.
+			part.Created = j.Created.Add(-time.Duration(len(jobs)) * time.Nanosecond)
+		}
+		jobs = append(jobs, part)
+	}
+	if err := s.persist(jobs...); err != nil {
+		return err
+	}
+	s.queue = append(s.queue, jobs...)
 	if !s.working {
 		s.working = true
 		n.launch(n.work)
@@ -331,6 +362,7 @@ func (n *node) work() {
 			return
 		}
 		j := s.queue[0]
+		s.queue[0] = Job{}
 		s.queue = s.queue[1:]
 		ctx, cancel := context.WithTimeout(n.lifetime(), 30*time.Minute)
 		s.cancel = cancel

@@ -14,10 +14,14 @@ import (
 	"time"
 )
 
-var qualityRE = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(2160p?|4k|uhd|1080[pi]?|720p?)(?:[^a-z0-9]|$)`)
+var qualityRE = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(2160p|4k|uhd|1080[pi]|720p)(?:[^a-z0-9]|$)`)
+var bareQualityRE = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(2160|1080|720)(?:[^a-z0-9]|$)`)
 
 func quality(name string) string {
 	m := qualityRE.FindStringSubmatch(name)
+	if m == nil {
+		m = bareQualityRE.FindStringSubmatch(name)
+	}
 	if m == nil {
 		return "未知"
 	}
@@ -87,12 +91,15 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		b := localPoster(r.Context(), own.paths[id])
+		b := n.catalogPoster(r.Context(), own, id)
 		n.mu.RLock()
 		valid := peer == n.cfg.Peers[name] && n.cfg.policy(name).Posters && n.cfg.catalogReady() && n.own.Updated == own.Updated
 		n.mu.RUnlock()
 		if !valid {
 			b = nil
+		} else if len(b) == 0 {
+			// Only an authorized request for a known title can report this.
+			w.Header().Set("NovaMesh-Poster", "no-image")
 		}
 		sendPoster(w, r, b)
 		return
