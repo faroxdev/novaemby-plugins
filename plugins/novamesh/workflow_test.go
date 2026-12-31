@@ -28,7 +28,7 @@ func (d *fixtureDrive) List(ctx context.Context, dir string) ([]*pb.Entry, error
 func fixtureEntry(v Video) *pb.Entry {
 	return &pb.Entry{FileType: 1, Name: v.Name, Size: v.Size, Hashes: map[uint32]string{2: v.SHA1}}
 }
-func (d *fixtureDrive) One(_ context.Context, dest string, v Video) error {
+func (d *fixtureDrive) One(_ context.Context, dest string, v Video, _ pieceFetcher) error {
 	d.calls++
 	if d.calls == d.stop {
 		return errors.New("CD2 请求原片字节")

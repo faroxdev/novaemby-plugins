@@ -74,6 +74,12 @@ func (s *taskStore) open(file string) error {
 	if _, e = db.Exec("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, body BLOB NOT NULL)"); e != nil {
 		return e
 	}
+	if _, e = db.Exec(`CREATE TABLE IF NOT EXISTS verification_usage (
+		file TEXT PRIMARY KEY, used INTEGER NOT NULL, ticket TEXT NOT NULL, expires INTEGER NOT NULL
+	)`); e != nil {
+		db.Close()
+		return e
+	}
 	rows, e := db.Query("SELECT body FROM tasks")
 	if e != nil {
 		return e
@@ -288,7 +294,7 @@ func (n *node) execute(ctx context.Context, j *Job) error {
 		n.mu.RLock()
 		receiver := n.receiver
 		n.mu.RUnlock()
-		_, e := receiveChecked(ctx, receiver, w.Dir, files, func(i int, state string) error {
+		_, e := receiveChecked(ctx, receiver, w.Dir, files, n.fetchVerification(v), func(i int, state string) error {
 			w.Files[i].State = state
 			if state == "已核验" {
 				w.Files[i].Checked = time.Now()

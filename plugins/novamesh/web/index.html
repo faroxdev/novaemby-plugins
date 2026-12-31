@@ -125,13 +125,13 @@
   <a href="{{base}}/settings#storage">{{template "icon" "hard-drive"}}<div><strong>文件目录</strong><small>设置接收和分享文件的位置</small></div><span>{{if and .HasShareDirs .HasDestinations}}已设置{{else if .HasShareDirs}}已设分享目录{{else if .HasDestinations}}已设接收目录{{else}}可选{{end}}</span>{{template "icon" "chevron-right"}}</a>
 </div>
 {{end}}
-<footer>{{template "icon" "shield-check"}}仅尝试秒传，遇到原片读取请求时会立即停止。</footer>
+<footer>{{template "icon" "shield-check"}}仅尝试秒传。授权文件可用于片段校验，每位好友每个文件累计最多 1 MiB。</footer>
 {{end}}
 
 {{define "preview"}}
 <section class="panel preview">
 <div class="summary"><h2>核对 {{len .}} 部作品</h2><button type="button" class="quiet square" aria-label="关闭预览" data-dismiss>{{template "icon" "x"}}</button></div>
-<form method="post" hx-post="{{base}}/receive" hx-target="#action" hx-disabled-elt="find button[type=submit]" hx-confirm="仅尝试秒传。首个文件失败将中止整批任务，已成功的文件保留。确认提交？">
+<form method="post" hx-post="{{base}}/receive" hx-target="#action" hx-disabled-elt="find button[type=submit]" hx-confirm="仅尝试秒传。需要时向好友请求校验片段，每个文件累计最多 1 MiB。首个文件失败将中止整批任务，已成功的文件保留。确认提交？">
 {{range $i,$v:=.}}
 <details open><summary>{{.Name}} · {{.Peer}} · {{len .Files}} 个文件 · {{size .Total}}</summary>
 <input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="peer" value="{{.Peer}}"><input type="hidden" name="digest" value="{{.Digest}}">

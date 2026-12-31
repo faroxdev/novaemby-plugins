@@ -1,7 +1,7 @@
 {
   "id": "novamesh",
   "name": "NovaMesh",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "protocol": 1,
   "dynamicLibraries": true,
   "minServerVersion": "0.18.13",
@@ -29,7 +29,7 @@
       "key": "cd2ReadKey",
       "type": "secret",
       "label": "分享文件给好友（CD2 只读密钥）",
-      "description": "只接收文件可留空。需允许读取根目录和分享目录。保存时仅读取根目录，不扫描子目录。",
+      "description": "只接收文件可留空。需能列出根目录和分享目录。已授权文件默认支持限量秒传校验，需允许读取文件。保存时只列出根目录。",
       "maxLength": 16384
     },
     {
@@ -146,6 +146,12 @@
     {
       "method": "GET",
       "path": "/novamesh/v1/manifest",
+      "auth": "none",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/v1/verify",
       "auth": "none",
       "timeoutSec": 120
     },

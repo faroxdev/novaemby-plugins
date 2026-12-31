@@ -1,5 +1,5 @@
 {{template "start" .Shell}}
-<div class="heading"><div><h1>任务</h1><p>仅尝试秒传。可以离开页面，遇到文件读取请求会停止整批。</p></div><a class="button" href="{{base}}/tasks">{{template "icon" "refresh-cw"}}刷新</a></div>
+<div class="heading"><div><h1>任务</h1><p>仅尝试秒传。每位好友每个文件的校验片段累计最多 1 MiB，超限或转为普通上传时停止整批。</p></div><a class="button" href="{{base}}/tasks">{{template "icon" "refresh-cw"}}刷新</a></div>
 <div id="action"></div>
 <div id="jobs">{{template "jobList" .}}</div>
 {{template "finish"}}

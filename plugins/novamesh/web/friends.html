@@ -1,5 +1,5 @@
 {{template "start" .Shell}}
-<div class="heading"><div><h1>好友配对</h1><p>双方只能看到彼此选中的媒体库片单。文件清单可以按好友、按媒体库一次授权。</p></div></div>
+<div class="heading"><div><h1>好友配对</h1><p>配对后共享所选媒体库的片单。按好友授权文件后，对方还可获取文件清单和限量秒传校验片段。</p></div></div>
 <div id="friends">{{template "friends" .}}</div>
 {{template "finish"}}
 
@@ -67,7 +67,7 @@
 {{if $info.FileStatus}}<p class="notice">{{$info.FileStatus}}</p>{{end}}
 {{if $info.Suspended}}<p class="notice">分享连接或目录已变化。请核对设置，重新勾选并保存。</p>{{end}}
 {{if $info.CanGrant}}
-<small>允许 {{$name}} 获取所选库中现有和以后同步的视频文件名、大小和 SHA1，可用于秒传。文件名可能包含季集号。取消勾选并保存即可撤销整库授权，单独授权仍保留。</small>
+<small>允许 {{$name}} 获取所选库中现有和以后同步的视频文件名、大小和 SHA1。整库和单部授权都包含秒传校验片段，每位好友每个文件累计最多 1 MiB。取消勾选并保存即可撤销整库授权，单独授权仍保留。</small>
 <div class="grant-grid">{{range $id:=$info.LibraryIDs}}
 <label class="clear"><input type="checkbox" name="fileLibrary" value="{{$id}}" {{if $info.Granted $id}}checked{{end}}><span data-library-id="{{$id}}">媒体库 {{$id}}</span></label>{{end}}</div>
 {{else if not $info.LibraryIDs}}<a href="{{base}}/settings#nova">先选择参与比对的媒体库</a>

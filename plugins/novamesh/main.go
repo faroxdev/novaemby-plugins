@@ -654,6 +654,7 @@ func (n *node) routes() http.Handler {
 	mux.Handle("GET /assets/{file}", http.StripPrefix("/assets/", http.FileServerFS(assets)))
 	mux.HandleFunc("GET /v1/catalog", n.public)
 	mux.HandleFunc("GET /v1/manifest", n.public)
+	mux.HandleFunc("POST /v1/verify", n.public)
 	admin := http.NewServeMux()
 	admin.HandleFunc("GET /poster", n.poster)
 	mux.HandleFunc("GET /v1/poster", n.public)

@@ -365,7 +365,7 @@ document.addEventListener("htmx:confirm", event => {
   if (!added.length) return;
   event.preventDefault();
   const names = added.map(input => input.parentElement.textContent.trim()).join("、");
-  if (window.confirm("允许 " + form.elements.peer.value + " 获取以下库现有及今后同步的视频文件名、大小和 SHA1，用于秒传？\n" + names)) {
+  if (window.confirm("允许 " + form.elements.peer.value + " 获取以下库现有及今后同步的视频文件名、大小、SHA1 和秒传校验片段（每个文件累计最多 1 MiB）？\n" + names)) {
     event.detail.issueRequest(true);
   }
 });

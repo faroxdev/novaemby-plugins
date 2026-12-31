@@ -140,21 +140,46 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(own)
 		return
 	}
+	verifying := r.URL.Path == "/v1/verify"
+	var req verifyRequest
+	var locations map[Video]string
 	id := r.URL.Query().Get("id")
+	if verifying {
+		if r.Method != http.MethodPost || r.URL.RawQuery != "" || strict(http.MaxBytesReader(w, r.Body, 4096), &req) != nil ||
+			!validID.MatchString(req.ID) || validate([]Video{req.File}) != nil || !req.allowed() {
+			http.Error(w, "invalid verification", http.StatusBadRequest)
+			return
+		}
+		id = req.ID
+		locations = make(map[Video]string)
+	}
 	share, manual := pol.Shares[id]
 	if _, exists := own.Titles[id]; !exists || d == nil || !manual && !access.offers(own.fileDirs[id]) {
 		http.NotFound(w, r)
 		return
 	}
+	if verifying {
+		if manual && (share.Digest == "" || slices.ContainsFunc(share.Dirs, func(dir string) bool { return !under(access.profile.Roots, dir) })) {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case verificationSlots <- struct{}{}:
+			defer func() { <-verificationSlots }()
+		default:
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	var files []Video
 	var err error
 	if manual {
-		files, err = manifest(r.Context(), d, share.Dirs)
+		files, err = locateVideos(r.Context(), d, share.Dirs, locations)
 	} else {
 		var paths []mediaFile
 		paths, err = n.catalog.titleFiles(r.Context(), own.Updated, id, access)
 		if err == nil {
-			files, err = access.manifest(r.Context(), d, paths)
+			files, err = access.locate(r.Context(), d, paths, locations)
 		}
 	}
 	ordered(files)
@@ -162,19 +187,51 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", 503)
 		return
 	}
-	n.mu.RLock()
-	now := n.cfg.policy(name)
-	current, ok := now.Shares[id]
-	valid := peer == n.cfg.Peers[name] && version == n.receiverVersion && n.own.Updated == own.Updated &&
-		n.cfg.catalogReady() && !stale(n.own) && n.status[n.cfg.Name] == "" && ok == manual
-	if manual {
-		valid = valid && fingerprint(current) == fingerprint(share)
-	} else {
-		valid = valid && slices.Equal(n.cfg.activeFileLibraries(now), access.libraries)
+	authorized := func() bool {
+		n.mu.RLock()
+		defer n.mu.RUnlock()
+		now := n.cfg.policy(name)
+		current, ok := now.Shares[id]
+		if peer != n.cfg.Peers[name] || version != n.receiverVersion || n.own.Updated != own.Updated ||
+			!n.cfg.catalogReady() || stale(n.own) || n.status[n.cfg.Name] != "" || ok != manual || now.Revision != pol.Revision {
+			return false
+		}
+		if manual {
+			return fingerprint(current) == fingerprint(share) && slices.Equal(n.cfg.prefs.Roots, access.profile.Roots)
+		}
+		return slices.Equal(n.cfg.activeFileLibraries(now), access.libraries)
 	}
-	n.mu.RUnlock()
-	if !valid {
+	if !authorized() {
 		http.NotFound(w, r)
+		return
+	}
+	if verifying {
+		reader, ok := d.(pieceReader)
+		file := locations[req.File]
+		if !ok || file == "" {
+			http.NotFound(w, r)
+			return
+		}
+		revision := fingerprint([]any{version, pol.Revision, own.Updated, file})
+		ticket, ok := n.tasks.reservePiece(r.Context(), policyID(name, peer), revision, req)
+		if !ok {
+			http.Error(w, "verification expired or exhausted", http.StatusTooManyRequests)
+			return
+		}
+		data, err := reader.readPiece(r.Context(), file, req)
+		if err != nil || uint64(len(data)) != req.Length {
+			http.Error(w, "verification unavailable", http.StatusBadGateway)
+			return
+		}
+		if !authorized() {
+			http.NotFound(w, r)
+			return
+		}
+		if ticket != "" {
+			w.Header().Set(verifyHeader, ticket)
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(data)
 		return
 	}
 	json.NewEncoder(w).Encode(files)

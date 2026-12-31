@@ -44,7 +44,7 @@ type DirectoryReader interface {
 }
 type Drive interface {
 	DirectoryReader
-	One(context.Context, string, Video) error
+	One(context.Context, string, Video, pieceFetcher) error
 }
 type cd struct {
 	Endpoint
@@ -113,6 +113,9 @@ func (d cd) List(ctx context.Context, dir string) ([]*pb.Entry, error) {
 	return all, nil
 }
 func manifest(ctx context.Context, d DirectoryReader, dirs []string) ([]Video, error) {
+	return locateVideos(ctx, d, dirs, nil)
+}
+func locateVideos(ctx context.Context, d DirectoryReader, dirs []string, locations map[Video]string) ([]Video, error) {
 	var files []Video
 	for _, dir := range dirs {
 		entries, e := d.List(ctx, dir)
@@ -124,6 +127,11 @@ func manifest(ctx context.Context, d DirectoryReader, dirs []string) ([]Video, e
 			return nil, e
 		}
 		files = append(files, part...)
+		if locations != nil {
+			for _, v := range part {
+				locations[v] = path.Join(dir, v.Name)
+			}
+		}
 	}
 	return files, validate(files)
 }
@@ -144,8 +152,7 @@ func videosInDir(dir string, entries []*pb.Entry) ([]Video, error) {
 	return files, validate(files)
 }
 
-// The CD2 client intentionally has no RemoteReadData message or RPC.
-func (d cd) One(ctx context.Context, dest string, f Video) (err error) {
+func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	start, e := unary[pb.Start, pb.ID](ctx, d, "StartRemoteUpload", &pb.Start{Path: dest, Size: uint64(f.Size), Hashes: map[uint32]string{2: f.SHA1}})
@@ -167,6 +174,9 @@ func (d cd) One(ctx context.Context, dest string, f Video) (err error) {
 		return errors.New("CD2 通道未建立")
 	}
 	defer s.Close()
+	var ticket string
+	var reads int
+	var preprocessing bool
 	for s.Receive() {
 		x := s.Msg()
 		if x.Id != id {
@@ -174,10 +184,32 @@ func (d cd) One(ctx context.Context, dest string, f Video) (err error) {
 		}
 		switch v := x.Event.(type) {
 		case *pb.Event_Read:
-			return errors.New("CD2 请求原片字节，已拒绝并中断")
+			read := v.Read
+			req := verifyRequest{File: f, Ticket: ticket, Offset: read.Offset, Length: read.Length}
+			if !read.Lazy || !req.allowed() || reads >= 2 || reads == 1 && !preprocessing {
+				return errors.New("CD2 请求超出秒传校验范围，已拒绝读取并停止")
+			}
+			if fetch == nil {
+				return errors.New("未配置秒传校验来源")
+			}
+			data, next, err := fetch(ctx, req)
+			if err != nil {
+				return err
+			}
+			if uint64(len(data)) != read.Length || reads == 0 && !validKey(next) {
+				return errors.New("好友返回的校验片段不完整")
+			}
+			ack, err := unary[pb.ReadData, pb.ReadAck](ctx, d, "RemoteReadData", &pb.ReadData{
+				Id: id, Offset: read.Offset, Length: read.Length, Lazy: true, Data: data, Last: true,
+			})
+			if err != nil || !ack.Success || ack.Received != read.Length || !ack.Last {
+				return errors.New("CD2 未完整确认校验片段")
+			}
+			ticket = next
+			reads++
 		case *pb.Event_Hash:
 			if v.Hash.Kind != 2 || v.Hash.Block != nil {
-				return errors.New("需要额外校验，禁止读文件")
+				return errors.New("CD2 要求额外的文件摘要，已停止")
 			}
 			_, e = unary[pb.Hash, pb.Empty](ctx, d, "RemoteHashProgress", &pb.Hash{Id: id, Hashed: uint64(f.Size), Size: uint64(f.Size), Kind: 2, Value: &f.SHA1})
 			if e != nil {
@@ -187,8 +219,12 @@ func (d cd) One(ctx context.Context, dest string, f Video) (err error) {
 			switch v.Status.State {
 			case 5:
 				return nil
-			case 0, 1, 7:
+			case 1:
+				preprocessing = true
+			case 0, 7:
 				continue
+			case 3:
+				return errors.New("CD2 转入普通上传，已取消")
 			default:
 				return fmt.Errorf("CD2 未秒传，状态 %d", v.Status.State)
 			}
@@ -200,9 +236,9 @@ func (d cd) One(ctx context.Context, dest string, f Video) (err error) {
 }
 
 func receive(ctx context.Context, d Drive, dest string, files []Video) (int, error) {
-	return receiveChecked(ctx, d, dest, files, func(int, string) error { return nil })
+	return receiveChecked(ctx, d, dest, files, nil, func(int, string) error { return nil })
 }
-func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, progress func(int, string) error) (int, error) {
+func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, fetch pieceFetcher, progress func(int, string) error) (int, error) {
 	if !browseDir(dest) {
 		return 0, errors.New("目录未配置")
 	}
@@ -227,7 +263,7 @@ func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, pr
 		if err := progress(i, "尝试秒传"); err != nil {
 			return i, err
 		}
-		if err := d.One(ctx, path.Join(dest, f.Name), f); err != nil {
+		if err := d.One(ctx, path.Join(dest, f.Name), f, fetch); err != nil {
 			return i, err
 		}
 		if err := progress(i, "核验中"); err != nil {

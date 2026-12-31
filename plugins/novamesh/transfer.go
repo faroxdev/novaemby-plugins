@@ -19,6 +19,7 @@ type Preview struct {
 	Dirs                                     map[string]string
 	Existing                                 map[string]bool
 	FileIndex                                []int
+	source                                   *Peer
 }
 
 func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
@@ -37,7 +38,7 @@ func (n *node) plan(ctx context.Context, id, peer string) (Preview, error) {
 	if strings.HasPrefix(id, "tv/") {
 		label = cmp.Or(pref.TV, n.cfg.prefs.TV)
 	}
-	v := Preview{ID: id, Name: t.Name, Peer: peer, Dirs: n.cfg.Destinations, Default: label}
+	v := Preview{ID: id, Name: t.Name, Peer: peer, Dirs: n.cfg.Destinations, Default: label, source: p}
 	version := n.receiverVersion
 	host, ids := n.hostCatalog, n.cfg.prefs.LibraryIDs
 	scope := n.binding(localSource)

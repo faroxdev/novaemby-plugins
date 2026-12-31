@@ -19,7 +19,10 @@ func (d *fakeDrive) List(_ context.Context, dir string) ([]*pb.Entry, error) {
 	}
 	return []*pb.Entry{{FileType: 1, Name: file.Name, Size: file.Size, Hashes: map[uint32]string{2: file.SHA1}}}, nil
 }
-func (d *fakeDrive) One(_ context.Context, dest string, _ Video) error { d.saved = dest; return nil }
+func (d *fakeDrive) One(_ context.Context, dest string, _ Video, _ pieceFetcher) error {
+	d.saved = dest
+	return nil
+}
 func TestPeers(t *testing.T) {
 	a, n := pairNodes(t)
 	a.source = &fakeDrive{}

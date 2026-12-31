@@ -381,6 +381,246 @@ func (x *Read) GetLazy() bool {
 	return false
 }
 
+type ReadData struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Offset        uint64                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	Length        uint64                 `protobuf:"varint,4,opt,name=length,proto3" json:"length,omitempty"`
+	Lazy          bool                   `protobuf:"varint,5,opt,name=lazy,proto3" json:"lazy,omitempty"`
+	Data          []byte                 `protobuf:"bytes,6,opt,name=data,proto3" json:"data,omitempty"`
+	Last          bool                   `protobuf:"varint,7,opt,name=last,proto3" json:"last,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadData) Reset() {
+	*x = ReadData{}
+	mi := &file_internal_wire_cd_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadData) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadData) ProtoMessage() {}
+
+func (x *ReadData) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_cd_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadData.ProtoReflect.Descriptor instead.
+func (*ReadData) Descriptor() ([]byte, []int) {
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ReadData) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ReadData) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *ReadData) GetLength() uint64 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
+func (x *ReadData) GetLazy() bool {
+	if x != nil {
+		return x.Lazy
+	}
+	return false
+}
+
+func (x *ReadData) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ReadData) GetLast() bool {
+	if x != nil {
+		return x.Last
+	}
+	return false
+}
+
+type ReadAck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	Received      uint64                 `protobuf:"varint,3,opt,name=received,proto3" json:"received,omitempty"`
+	Last          bool                   `protobuf:"varint,4,opt,name=last,proto3" json:"last,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadAck) Reset() {
+	*x = ReadAck{}
+	mi := &file_internal_wire_cd_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadAck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadAck) ProtoMessage() {}
+
+func (x *ReadAck) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_cd_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadAck.ProtoReflect.Descriptor instead.
+func (*ReadAck) Descriptor() ([]byte, []int) {
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ReadAck) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *ReadAck) GetReceived() uint64 {
+	if x != nil {
+		return x.Received
+	}
+	return 0
+}
+
+func (x *ReadAck) GetLast() bool {
+	if x != nil {
+		return x.Last
+	}
+	return false
+}
+
+type DownloadRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Lazy          bool                   `protobuf:"varint,3,opt,name=lazy,proto3" json:"lazy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadRequest) Reset() {
+	*x = DownloadRequest{}
+	mi := &file_internal_wire_cd_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadRequest) ProtoMessage() {}
+
+func (x *DownloadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_cd_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadRequest.ProtoReflect.Descriptor instead.
+func (*DownloadRequest) Descriptor() ([]byte, []int) {
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *DownloadRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *DownloadRequest) GetLazy() bool {
+	if x != nil {
+		return x.Lazy
+	}
+	return false
+}
+
+type DownloadPath struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadPath) Reset() {
+	*x = DownloadPath{}
+	mi := &file_internal_wire_cd_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadPath) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadPath) ProtoMessage() {}
+
+func (x *DownloadPath) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_cd_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadPath.ProtoReflect.Descriptor instead.
+func (*DownloadPath) Descriptor() ([]byte, []int) {
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DownloadPath) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 type RequestHash struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          uint32                 `protobuf:"varint,2,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -391,7 +631,7 @@ type RequestHash struct {
 
 func (x *RequestHash) Reset() {
 	*x = RequestHash{}
-	mi := &file_internal_wire_cd_proto_msgTypes[6]
+	mi := &file_internal_wire_cd_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -403,7 +643,7 @@ func (x *RequestHash) String() string {
 func (*RequestHash) ProtoMessage() {}
 
 func (x *RequestHash) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_wire_cd_proto_msgTypes[6]
+	mi := &file_internal_wire_cd_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -416,7 +656,7 @@ func (x *RequestHash) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestHash.ProtoReflect.Descriptor instead.
 func (*RequestHash) Descriptor() ([]byte, []int) {
-	return file_internal_wire_cd_proto_rawDescGZIP(), []int{6}
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RequestHash) GetKind() uint32 {
@@ -442,7 +682,7 @@ type Status struct {
 
 func (x *Status) Reset() {
 	*x = Status{}
-	mi := &file_internal_wire_cd_proto_msgTypes[7]
+	mi := &file_internal_wire_cd_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +694,7 @@ func (x *Status) String() string {
 func (*Status) ProtoMessage() {}
 
 func (x *Status) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_wire_cd_proto_msgTypes[7]
+	mi := &file_internal_wire_cd_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +707,7 @@ func (x *Status) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Status.ProtoReflect.Descriptor instead.
 func (*Status) Descriptor() ([]byte, []int) {
-	return file_internal_wire_cd_proto_rawDescGZIP(), []int{7}
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Status) GetState() int32 {
@@ -492,7 +732,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_internal_wire_cd_proto_msgTypes[8]
+	mi := &file_internal_wire_cd_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -504,7 +744,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_wire_cd_proto_msgTypes[8]
+	mi := &file_internal_wire_cd_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -517,7 +757,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_internal_wire_cd_proto_rawDescGZIP(), []int{8}
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Event) GetId() string {
@@ -596,7 +836,7 @@ type Hash struct {
 
 func (x *Hash) Reset() {
 	*x = Hash{}
-	mi := &file_internal_wire_cd_proto_msgTypes[9]
+	mi := &file_internal_wire_cd_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -608,7 +848,7 @@ func (x *Hash) String() string {
 func (*Hash) ProtoMessage() {}
 
 func (x *Hash) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_wire_cd_proto_msgTypes[9]
+	mi := &file_internal_wire_cd_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -621,7 +861,7 @@ func (x *Hash) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hash.ProtoReflect.Descriptor instead.
 func (*Hash) Descriptor() ([]byte, []int) {
-	return file_internal_wire_cd_proto_rawDescGZIP(), []int{9}
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Hash) GetId() string {
@@ -667,7 +907,7 @@ type Empty struct {
 
 func (x *Empty) Reset() {
 	*x = Empty{}
-	mi := &file_internal_wire_cd_proto_msgTypes[10]
+	mi := &file_internal_wire_cd_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -679,7 +919,7 @@ func (x *Empty) String() string {
 func (*Empty) ProtoMessage() {}
 
 func (x *Empty) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_wire_cd_proto_msgTypes[10]
+	mi := &file_internal_wire_cd_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -692,7 +932,7 @@ func (x *Empty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Empty.ProtoReflect.Descriptor instead.
 func (*Empty) Descriptor() ([]byte, []int) {
-	return file_internal_wire_cd_proto_rawDescGZIP(), []int{10}
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{14}
 }
 
 type Cancel struct {
@@ -705,7 +945,7 @@ type Cancel struct {
 
 func (x *Cancel) Reset() {
 	*x = Cancel{}
-	mi := &file_internal_wire_cd_proto_msgTypes[11]
+	mi := &file_internal_wire_cd_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -717,7 +957,7 @@ func (x *Cancel) String() string {
 func (*Cancel) ProtoMessage() {}
 
 func (x *Cancel) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_wire_cd_proto_msgTypes[11]
+	mi := &file_internal_wire_cd_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -730,7 +970,7 @@ func (x *Cancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cancel.ProtoReflect.Descriptor instead.
 func (*Cancel) Descriptor() ([]byte, []int) {
-	return file_internal_wire_cd_proto_rawDescGZIP(), []int{11}
+	return file_internal_wire_cd_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Cancel) GetId() string {
@@ -782,7 +1022,23 @@ const file_internal_wire_cd_proto_rawDesc = "" +
 	"\x04Read\x12\x16\n" +
 	"\x06offset\x18\x01 \x01(\x04R\x06offset\x12\x16\n" +
 	"\x06length\x18\x02 \x01(\x04R\x06length\x12\x12\n" +
-	"\x04lazy\x18\x03 \x01(\bR\x04lazy\"F\n" +
+	"\x04lazy\x18\x03 \x01(\bR\x04lazy\"\x86\x01\n" +
+	"\bReadData\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x04R\x06offset\x12\x16\n" +
+	"\x06length\x18\x04 \x01(\x04R\x06length\x12\x12\n" +
+	"\x04lazy\x18\x05 \x01(\bR\x04lazy\x12\x12\n" +
+	"\x04data\x18\x06 \x01(\fR\x04data\x12\x12\n" +
+	"\x04last\x18\a \x01(\bR\x04last\"S\n" +
+	"\aReadAck\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x1a\n" +
+	"\breceived\x18\x03 \x01(\x04R\breceived\x12\x12\n" +
+	"\x04last\x18\x04 \x01(\bR\x04last\"9\n" +
+	"\x0fDownloadRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04lazy\x18\x03 \x01(\bR\x04lazy\"\"\n" +
+	"\fDownloadPath\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"F\n" +
 	"\vRequestHash\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\rR\x04kind\x12\x19\n" +
 	"\x05block\x18\x03 \x01(\rH\x00R\x05block\x88\x01\x01B\b\n" +
@@ -819,31 +1075,35 @@ func file_internal_wire_cd_proto_rawDescGZIP() []byte {
 	return file_internal_wire_cd_proto_rawDescData
 }
 
-var file_internal_wire_cd_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_internal_wire_cd_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_internal_wire_cd_proto_goTypes = []any{
-	(*ListDir)(nil),     // 0: clouddrive.ListDir
-	(*Entry)(nil),       // 1: clouddrive.Entry
-	(*Items)(nil),       // 2: clouddrive.Items
-	(*Start)(nil),       // 3: clouddrive.Start
-	(*ID)(nil),          // 4: clouddrive.ID
-	(*Read)(nil),        // 5: clouddrive.Read
-	(*RequestHash)(nil), // 6: clouddrive.RequestHash
-	(*Status)(nil),      // 7: clouddrive.Status
-	(*Event)(nil),       // 8: clouddrive.Event
-	(*Hash)(nil),        // 9: clouddrive.Hash
-	(*Empty)(nil),       // 10: clouddrive.Empty
-	(*Cancel)(nil),      // 11: clouddrive.Cancel
-	nil,                 // 12: clouddrive.Entry.HashesEntry
-	nil,                 // 13: clouddrive.Start.HashesEntry
+	(*ListDir)(nil),         // 0: clouddrive.ListDir
+	(*Entry)(nil),           // 1: clouddrive.Entry
+	(*Items)(nil),           // 2: clouddrive.Items
+	(*Start)(nil),           // 3: clouddrive.Start
+	(*ID)(nil),              // 4: clouddrive.ID
+	(*Read)(nil),            // 5: clouddrive.Read
+	(*ReadData)(nil),        // 6: clouddrive.ReadData
+	(*ReadAck)(nil),         // 7: clouddrive.ReadAck
+	(*DownloadRequest)(nil), // 8: clouddrive.DownloadRequest
+	(*DownloadPath)(nil),    // 9: clouddrive.DownloadPath
+	(*RequestHash)(nil),     // 10: clouddrive.RequestHash
+	(*Status)(nil),          // 11: clouddrive.Status
+	(*Event)(nil),           // 12: clouddrive.Event
+	(*Hash)(nil),            // 13: clouddrive.Hash
+	(*Empty)(nil),           // 14: clouddrive.Empty
+	(*Cancel)(nil),          // 15: clouddrive.Cancel
+	nil,                     // 16: clouddrive.Entry.HashesEntry
+	nil,                     // 17: clouddrive.Start.HashesEntry
 }
 var file_internal_wire_cd_proto_depIdxs = []int32{
-	12, // 0: clouddrive.Entry.hashes:type_name -> clouddrive.Entry.HashesEntry
+	16, // 0: clouddrive.Entry.hashes:type_name -> clouddrive.Entry.HashesEntry
 	1,  // 1: clouddrive.Items.entries:type_name -> clouddrive.Entry
-	13, // 2: clouddrive.Start.hashes:type_name -> clouddrive.Start.HashesEntry
+	17, // 2: clouddrive.Start.hashes:type_name -> clouddrive.Start.HashesEntry
 	5,  // 3: clouddrive.Event.read:type_name -> clouddrive.Read
-	6,  // 4: clouddrive.Event.hash:type_name -> clouddrive.RequestHash
-	7,  // 5: clouddrive.Event.status:type_name -> clouddrive.Status
-	10, // 6: clouddrive.Cancel.cancel:type_name -> clouddrive.Empty
+	10, // 4: clouddrive.Event.hash:type_name -> clouddrive.RequestHash
+	11, // 5: clouddrive.Event.status:type_name -> clouddrive.Status
+	14, // 6: clouddrive.Cancel.cancel:type_name -> clouddrive.Empty
 	7,  // [7:7] is the sub-list for method output_type
 	7,  // [7:7] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
@@ -856,20 +1116,20 @@ func file_internal_wire_cd_proto_init() {
 	if File_internal_wire_cd_proto != nil {
 		return
 	}
-	file_internal_wire_cd_proto_msgTypes[6].OneofWrappers = []any{}
-	file_internal_wire_cd_proto_msgTypes[8].OneofWrappers = []any{
+	file_internal_wire_cd_proto_msgTypes[10].OneofWrappers = []any{}
+	file_internal_wire_cd_proto_msgTypes[12].OneofWrappers = []any{
 		(*Event_Read)(nil),
 		(*Event_Hash)(nil),
 		(*Event_Status)(nil),
 	}
-	file_internal_wire_cd_proto_msgTypes[9].OneofWrappers = []any{}
+	file_internal_wire_cd_proto_msgTypes[13].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_wire_cd_proto_rawDesc), len(file_internal_wire_cd_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

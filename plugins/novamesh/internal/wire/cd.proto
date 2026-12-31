@@ -7,6 +7,10 @@ message Items {repeated Entry entries=1;}
 message Start {string path=1;uint64 size=2;map<uint32,string> hashes=3;bool can_hash=4;}
 message ID {string id=1;}
 message Read {uint64 offset=1;uint64 length=2;bool lazy=3;}
+message ReadData {string id=1;uint64 offset=3;uint64 length=4;bool lazy=5;bytes data=6;bool last=7;}
+message ReadAck {bool success=1;uint64 received=3;bool last=4;}
+message DownloadRequest {string path=1;bool lazy=3;}
+message DownloadPath {string path=1;}
 message RequestHash {uint32 kind=2;optional uint32 block=3;}
 message Status {int32 state=1;}
 message Event {string id=1;oneof event {Read read=2;RequestHash hash=3;Status status=4;}}

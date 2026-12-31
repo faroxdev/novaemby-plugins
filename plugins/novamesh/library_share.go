@@ -173,6 +173,10 @@ func (a fileAccess) resolve(f mediaFile) (string, string) {
 var librarySlots = make(chan struct{}, 4)
 
 func (a fileAccess) manifest(ctx context.Context, d DirectoryReader, files []mediaFile) ([]Video, error) {
+	return a.locate(ctx, d, files, nil)
+}
+
+func (a fileAccess) locate(ctx context.Context, d DirectoryReader, files []mediaFile, locations map[Video]string) ([]Video, error) {
 	select {
 	case librarySlots <- struct{}{}:
 	case <-ctx.Done():
@@ -217,6 +221,9 @@ func (a fileAccess) manifest(ctx context.Context, d DirectoryReader, files []med
 			v := Video{x.Name, x.Size, strings.ToUpper(x.Hashes[2])}
 			if validate([]Video{v}) == nil {
 				out = append(out, v)
+				if locations != nil {
+					locations[v] = path.Join(dir, v.Name)
+				}
 			}
 		}
 	}
