@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -413,5 +416,19 @@ func TestVerificationPeerTransport(t *testing.T) {
 	delete(b.cfg.Peers, "alice")
 	if _, _, err := fetch(t.Context(), verifyRequest{File: f, Length: verifyPrefix}); err == nil {
 		t.Fatal("unpaired")
+	}
+}
+
+func TestVerificationNetworkError(t *testing.T) {
+	for err, want := range map[error]string{
+		context.Canceled: "请求已取消", context.DeadlineExceeded: "请求超时",
+		&net.DNSError{Name: "hidden"}: "域名解析失败", syscall.ECONNREFUSED: "连接被拒绝",
+		io.ErrUnexpectedEOF: "连接中断", syscall.EHOSTUNREACH: "网络不可达",
+	} {
+		wrapped := &url.Error{Op: "Post", URL: "https://hidden", Err: err}
+		got := verificationNetworkError(verifyRequest{Ticket: "hidden"}, "请求", wrapped)
+		if got.Error() != "请求好友校验片段失败 · 第 2 段 · "+want {
+			t.Error(got)
+		}
 	}
 }

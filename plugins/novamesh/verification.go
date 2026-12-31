@@ -3,13 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	pb "github.com/faroxdev/novaemby-plugins/plugins/novamesh/internal/wire"
@@ -71,6 +75,36 @@ func (q verifyRequest) readProblem(reads int, lazy, preprocessing bool) string {
 
 type pieceFetcher func(context.Context, verifyRequest) ([]byte, string, error)
 
+// Transport errors may contain peer URLs and addresses. Only expose a fixed category.
+func verificationNetworkError(q verifyRequest, stage string, err error) error {
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var netErr net.Error
+	reason := "网络或协议错误"
+	switch {
+	case errors.Is(err, context.Canceled):
+		reason = "请求已取消"
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout():
+		reason = "请求超时"
+	case errors.As(err, &dns):
+		reason = "域名解析失败"
+	case errors.As(err, &cert):
+		reason = "TLS 证书校验失败"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		reason = "连接被拒绝"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		reason = "连接中断"
+	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
+		reason = "网络不可达"
+	}
+	part := 1
+	if q.Ticket != "" {
+		part = 2
+	}
+	log.Printf("好友校验片段 stage=%s reason=%s read=%d offset=%d length=%d", stage, reason, part, q.Offset, q.Length)
+	return fmt.Errorf("%s好友校验片段失败 · 第 %d 段 · %s", stage, part, reason)
+}
+
 func (n *node) fetchVerification(v Preview) pieceFetcher {
 	return func(ctx context.Context, q verifyRequest) ([]byte, string, error) {
 		n.mu.RLock()
@@ -93,7 +127,7 @@ func (n *node) fetchVerification(v Preview) pieceFetcher {
 		r.Header.Set("Accept-Encoding", "identity")
 		res, err := client.Do(r)
 		if err != nil {
-			return nil, "", errors.New("无法向好友请求秒传校验片段")
+			return nil, "", verificationNetworkError(q, "请求", err)
 		}
 		defer res.Body.Close()
 		switch res.StatusCode {
@@ -113,7 +147,10 @@ func (n *node) fetchVerification(v Preview) pieceFetcher {
 			return nil, "", errors.New("好友校验响应无效")
 		}
 		data, err := io.ReadAll(io.LimitReader(res.Body, int64(q.Length)+1))
-		if err != nil || uint64(len(data)) != q.Length {
+		if err != nil {
+			return nil, "", verificationNetworkError(q, "读取", err)
+		}
+		if uint64(len(data)) != q.Length {
 			return nil, "", errors.New("好友校验片段长度不符")
 		}
 		return data, ticket, nil
