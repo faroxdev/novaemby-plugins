@@ -191,6 +191,9 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	}
 	ordered(files)
 	if err != nil || share.Digest != "" && share.Digest != fingerprint(files) {
+		if !verifying && (errors.Is(err, invalid) || err == nil || errors.Is(err, errNoManifest)) {
+			w.Header().Set("NovaMesh-Manifest", "unavailable")
+		}
 		http.Error(w, "unavailable", 503)
 		return
 	}

@@ -56,7 +56,7 @@
 </form>
 <div class="peer-controls">
 <div class="row-actions"><small>{{$info.Status}}</small>
-{{if $p.URL}}<a href="{{base}}/?peer={{$name}}">{{if $info.Compared}}本机缺少 {{count $info.Mine}} 部{{else}}本机待补{{end}}</a><a href="{{base}}/?view=give&amp;peer={{$name}}">{{if $info.Compared}}好友缺少 {{count $info.Theirs}} 部{{else}}好友待补{{end}}</a>
+{{if $p.URL}}<a href="{{base}}/?peer={{$name}}">{{if $info.Compared}}本机缺少 {{count $info.Mine}} 部{{else}}查看补库{{end}}</a>{{if $info.Compared}}<small>好友缺少 {{count $info.Theirs}} 部</small>{{end}}
 <button class="compact" hx-post="{{base}}/peer-sync?peer={{$name}}" hx-target="#friends" hx-disabled-elt="this"><span class="idle">同步好友</span><span class="htmx-indicator">正在同步…</span></button>{{end}}</div>
 <details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
 <form class="policy" method="post" hx-post="{{base}}/share/policy" hx-target="find .policy-result">

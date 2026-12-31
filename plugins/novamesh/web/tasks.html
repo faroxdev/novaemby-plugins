@@ -1,5 +1,5 @@
 {{template "start" .Shell}}
-<div class="heading"><h1>任务</h1><a class="button" href="{{base}}/tasks" id="jobs-refresh">{{template "icon" "refresh-cw"}}刷新</a></div>
+<div class="heading"><h1>转存</h1><a class="button" href="{{base}}/tasks" id="jobs-refresh">{{template "icon" "refresh-cw"}}刷新</a></div>
 <div id="action"></div>
 <div class="matches retry-bar">{{template "batch" true}}</div>
 <div id="jobs">{{template "jobList" .}}</div>
@@ -8,51 +8,57 @@
 {{define "jobList"}}
 {{if .Warning}}<div class="notice">{{.Warning}}</div>{{end}}
 {{$active:=index .Counts "active"}}
-{{if or $active (index .Counts "waiting")}}<div hx-get="{{base}}/tasks?partial=1&amp;revision={{.Revision}}&amp;state={{.State}}&amp;page={{.Page}}" hx-trigger="every {{if $active}}3{{else}}12{{end}}s" hx-sync="#jobs:drop" hx-target="#jobs"></div>{{end}}
+{{if or $active .Paused (index .Counts "waiting")}}<div hx-get="{{base}}/tasks?partial=1&amp;revision={{.Revision}}&amp;state={{.State}}&amp;page={{.Page}}" hx-trigger="every {{if $active}}3{{else}}12{{end}}s" hx-sync="#jobs:drop" hx-target="#jobs"></div>{{end}}
+{{if or $active .Paused}}<form class="queue-state" method="post" hx-post="{{base}}/tasks/queue?state={{.State}}&amp;page={{.Page}}" hx-target="#jobs" hx-sync="#jobs:replace" hx-disabled-elt="find button">
+{{if .Paused}}<small>队列已暂停。已提交的文件会继续核验。</small><button name="paused" value="0" class="compact">继续转存</button>
+{{else}}<small>按作品依次转存，暂停后会完成当前文件的核验。</small><button name="paused" value="1" class="compact">暂停全部</button>{{end}}
+</form>{{end}}
 {{if index .Counts ""}}
-<div class="job-filter" role="navigation" aria-label="任务状态" hx-boost="true" hx-target="#jobs" hx-select="#jobs > *" hx-sync="#jobs:replace" hx-swap="innerHTML show:none">
+<div class="job-filter" role="navigation" aria-label="作品状态" hx-boost="true" hx-target="#jobs" hx-select="#jobs > *" hx-sync="#jobs:replace" hx-swap="innerHTML show:none">
 <a href="{{base}}/tasks" {{if not .State}}aria-current="page"{{end}}>全部 <span>{{index .Counts ""}}</span></a>
-<a href="{{base}}/tasks?state=active" {{if eq .State "active"}}aria-current="page"{{end}}>进行中 <span>{{$active}}</span></a>
+<a href="{{base}}/tasks?state=active" {{if eq .State "active"}}aria-current="page"{{end}}>{{if .Paused}}暂停中{{else}}进行中{{end}} <span>{{$active}}</span></a>
+<a href="{{base}}/tasks?state=held" {{if eq .State "held"}}aria-current="page"{{end}}>待定 <span>{{index .Counts "held"}}</span></a>
 <a href="{{base}}/tasks?state=review" {{if eq .State "review"}}aria-current="page"{{end}}>待核对 <span>{{index .Counts "review"}}</span></a>
 <a href="{{base}}/tasks?state=waiting" {{if eq .State "waiting"}}aria-current="page"{{end}}>待入库 <span>{{index .Counts "waiting"}}</span></a>
 <a href="{{base}}/tasks?state=done" {{if eq .State "done"}}aria-current="page"{{end}}>已完成 <span>{{index .Counts "done"}}</span></a>
 </div>
+{{if .Groups}}<details class="resume-groups"><summary>继续未执行的转存</summary>
+<small>按提交时间选择。重新核对来源和目录，只继续未执行的文件，跳过已核验、结果不明和待定项。</small>
+{{range .Groups}}<form class="queue-state" hx-post="{{base}}/tasks/queue?state={{$.State}}&amp;page={{$.Page}}" method="post" hx-target="#jobs" hx-sync="#jobs:replace" hx-disabled-elt="find button" hx-confirm="继续 {{.Created.Format "01-02 15:04:05"}} 提交的未执行文件？仅核对 {{.Peer}} 的这次提交，跳过已核验和结果不明的文件。">
+<input type="hidden" name="revision" value="{{$.Revision}}"><input type="hidden" name="resume" value="{{.Key}}">
+<small>{{.Created.Format "01-02 15:04:05"}} · {{.Peer}} · {{.Count}} 部待检查</small><button class="compact">继续未执行项</button>
+</form>{{end}}</details>{{end}}
 <div class="job-list">
-{{range .Jobs}}{{$j:=.}}
-<section id="job-{{.Key}}" class="job">
-{{if .CanRetry}}<label class="choice job-check"><input type="checkbox" class="select-job" aria-label="勾选本批剩余作品" autocomplete="off"></label>{{end}}
-<details class="job-details" id="batch-{{.Key}}">
+{{range .Jobs}}
+{{$retry:=and .Retry (not (index $.Pending .ID))}}
+<section id="job-{{.Key}}{{if .Index}}-{{.Index}}{{end}}" class="job">
+{{if $retry}}<label class="choice job-check"><input type="checkbox" class="batch" aria-label="核对 {{.Name}} 的剩余文件" value="{{.Peer}}:{{.ID}}" data-title="{{.Name}}" data-work="{{.ID}}" data-previous="{{.Key}}" autocomplete="off"></label>{{end}}
+<details class="job-details" id="files-{{.Key}}-{{.Index}}" hx-get="{{base}}/tasks?files={{.Key}}&amp;work={{.Index}}&amp;id={{.ID}}" hx-trigger="toggle once" hx-target="find .file-list">
 <summary>
-  <span class="job-name">{{if .Works}}{{(index .Works 0).Name}}{{else}}转存任务{{end}}{{if gt (len .Works) 1}} <small>等 {{len .Works}} 部</small>{{end}}</span>
-  <span class="job-state">{{.State}}</span><span class="job-progress">{{if .Preparing}}{{if .Active}}等待清单{{else}}清单不完整{{end}}{{else}}已核验 {{.Progress}}{{end}}</span>
+  <span class="job-name">{{.Name}} <small>{{.Peer}}</small></span>
+  <span class="job-state">{{.LabelState}}</span>
+  <span class="job-progress">{{if .Files}}已核验 {{.Progress}}{{else if .Quality}}{{.Quality}}{{else}}{{kind .ID}}{{end}}</span>
   <time title="{{.Created.Format "2006-01-02 15:04:05"}}">{{.Created.Format "01-02 15:04"}}</time>
   {{template "icon" "chevron-right"}}
-  {{if and .CanRetry .Message}}<span class="job-error">{{.Message}}</span>{{end}}
+  {{if .Reason}}<span class="job-error">{{.Reason}}</span>{{end}}
 </summary>
-{{if and .Message (not .CanRetry)}}<p>{{.Message}}</p>{{end}}
-{{if .Active}}<form hx-post="{{base}}/tasks/cancel?state={{$.State}}&amp;page={{$.Page}}" method="post" hx-confirm="停止剩余文件？已核验的文件会保留。" hx-target="#jobs"><input type="hidden" name="key" value="{{.Key}}"><button class="compact">取消任务</button></form>{{else}}
-<form method="post" hx-post="{{base}}/tasks/delete?state={{$.State}}&amp;page={{$.Page}}" hx-confirm="删除整批任务记录？CD2 文件会保留。{{if eq .State "待入库"}}删除后将不再阻止重复转存。{{end}}" hx-target="#jobs" hx-sync="#jobs:replace"><input type="hidden" name="key" value="{{.Key}}"><button class="quiet compact">删除记录</button></form>{{end}}
-{{range $i,$w:=.Works}}
-{{$retry:=and $j.CanRetry .Remaining (not (index $.Pending .ID))}}
-<div class="job-work">
-{{if $retry}}<label class="choice" {{if eq (len $j.Works) 1}}hidden{{end}}><input type="checkbox" class="batch" autocomplete="off" aria-label="核对 {{.Name}} 的剩余文件" value="{{.Peer}}:{{.ID}}" data-title="{{.Name}}" data-work="{{.ID}}" data-previous="{{$j.Key}}"></label>{{end}}
-<details id="files-{{$j.Key}}-{{$i}}" class="preview" hx-get="{{base}}/tasks?files={{$j.Key}}&amp;work={{$i}}" hx-trigger="toggle once" hx-target="find .file-list">
-<summary>{{if gt (len $j.Works) 1}}<strong>{{.Name}}</strong> · {{end}}{{.Peer}} → {{.Dir}} · <strong>{{.Status $j.State}}</strong>{{if .Files}} · 已核验 {{.Progress}}{{else if .Quality}} · {{.Quality}}{{end}}</summary>
-{{if .Problem}}<p>{{.Problem}}</p>{{end}}
-<div class="file-list"><small>正在读取文件记录…</small></div>
-</details>
+<div class="job-actions">
+<small>{{.Peer}} → {{.Dir}}</small>
 {{if $retry}}<form method="post" hx-post="{{base}}/preview" hx-sync="#action:replace" hx-target="#action" hx-swap="innerHTML show:top" hx-disabled-elt="find button">
-<input type="hidden" name="previous" value="{{$j.Key}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="peer" value="{{.Peer}}"><button class="quiet compact"><span class="idle">核对剩余文件</span><span class="htmx-indicator">核对中…</span></button></form>{{end}}
+<input type="hidden" name="previous" value="{{.Key}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="peer" value="{{.Peer}}"><button class="compact"><span class="idle">核对剩余文件</span><span class="htmx-indicator">核对中…</span></button></form>{{end}}
+{{if .Active}}<form hx-post="{{base}}/tasks/cancel?state={{$.State}}&amp;page={{$.Page}}" method="post" hx-confirm="停止本批 {{.Count}} 部作品的剩余文件？已核验的文件会保留。" hx-target="#jobs"><input type="hidden" name="key" value="{{.Key}}"><button class="compact quiet">停止本批（{{.Count}} 部）</button></form>
+{{else}}<form method="post" hx-post="{{base}}/tasks/delete?state={{$.State}}&amp;page={{$.Page}}" hx-confirm="删除《{{.Name}}》的这条记录？CD2 文件会保留，移除记录后不再阻止重复转存。" hx-target="#jobs" hx-sync="#jobs:replace"><input type="hidden" name="key" value="{{.Key}}"><input type="hidden" name="item" value="{{.ID}}"><button class="quiet compact">删除记录</button></form>{{end}}
 </div>
-{{end}}</details></section>
-{{else}}<div class="empty">该状态下没有任务</div>{{end}}
+<div class="file-list"><small>正在读取文件记录…</small></div>
+</details></section>
+{{else}}<div class="empty">该状态下没有作品</div>{{end}}
 </div>
 {{if gt .Pages 1}}<div class="pager" hx-boost="true" hx-target="#jobs" hx-select="#jobs > *" hx-sync="#jobs:replace" hx-swap="innerHTML show:top">
 {{if .Prev}}<a class="button" href="{{base}}/tasks?state={{.State}}&amp;page={{.Prev}}">上一页</a>{{end}}{{.Page}} / {{.Pages}}{{if le .Next .Pages}}<a class="button" href="{{base}}/tasks?state={{.State}}&amp;page={{.Next}}">下一页</a>{{end}}</div>{{end}}
-{{else}}<div class="panel empty">还没有转存任务。<a href="{{base}}/">去补库</a></div>{{end}}
+{{else}}<div class="panel empty">还没有转存记录。<a href="{{base}}/">去补库</a></div>{{end}}
 {{end}}
 
 {{define "jobFiles"}}
-<small>TMDB · {{.ID}}{{if not .Files}} · 暂无文件清单{{end}}</small>
-<ul>{{range .Files}}<li><span>{{.Name}}<small>{{size .Size}}{{if not .Checked.IsZero}} · {{.Checked.Format "01-02 15:04"}} 核验{{end}}</small></span><code>{{.State}}{{if .Receipt}} · {{.Receipt}}{{end}}</code>{{if .Problem}}<small>{{.Problem}}</small>{{end}}</li>{{end}}</ul>
+<small>TMDB · {{.ID}}{{if and (not .Files) (not .Held)}} · 暂无文件清单{{end}}</small>
+<ul>{{range .Files}}<li><span>{{if .Target}}{{.Target}}{{else}}{{.Name}}{{end}}<small>{{size .Size}}{{if not .Checked.IsZero}} · {{.Checked.Format "01-02 15:04"}} 核验{{end}}</small></span><code>{{.State}}{{if .Receipt}} · {{.Receipt}}{{end}}</code>{{if .Problem}}<small>{{.Problem}}</small>{{end}}</li>{{end}}{{range .Held}}<li><span>{{.Name}}<small>{{size .Size}}</small></span><code>待定</code></li>{{end}}</ul>
 {{end}}

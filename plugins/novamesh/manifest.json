@@ -1,7 +1,7 @@
 {
   "id": "novamesh",
   "name": "NovaMesh",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "protocol": 1,
   "dynamicLibraries": true,
   "minServerVersion": "0.18.13",
@@ -182,6 +182,12 @@
     {
       "method": "POST",
       "path": "/novamesh/tasks/delete",
+      "auth": "admin",
+      "timeoutSec": 10
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/tasks/queue",
       "auth": "admin",
       "timeoutSec": 10
     },

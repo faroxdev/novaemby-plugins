@@ -285,7 +285,7 @@ func TestMeshPairingRestartAndTransfer(t *testing.T) {
 	if err != nil || len(plan.Files) != 1 || plan.Files[0] != file {
 		t.Fatal("preview", err)
 	}
-	job := Job{Key: "native", Works: []Work{{ID: id, Peer: "alice", Dir: dest, Label: "inbox", Digest: plan.Digest, Files: []TaskFile{{Video: file}}}}}
+	job := Job{Key: "native", Works: []Work{{ID: id, Peer: "alice", Dir: dest, Label: "inbox", Digest: plan.Digest, Files: []TaskFile{{Video: file, State: "未执行"}}}}}
 	rpc.match = "matched"
 	if err := b.n.execute(t.Context(), &job); err == nil || drive.calls != 0 {
 		t.Fatal("live match ignored")
@@ -431,7 +431,7 @@ func TestTaskFragmentsWithoutHXHeader(t *testing.T) {
 	if err := a.n.finishSetup("home", "https://home.example"); err != nil {
 		t.Fatal(err)
 	}
-	job := Job{Key: "demo", State: "排队中", Created: time.Now()}
+	job := Job{Key: "demo", State: "排队中", Created: time.Now(), Works: []Work{{ID: "movie/13", Name: "示例电影", QueueScope: "scope"}}}
 	s := &a.n.tasks
 	if err := s.update(job); err != nil {
 		t.Fatal(err)
@@ -466,7 +466,16 @@ func TestFriendCountsMatchBoard(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "本机缺少 2 部") || !strings.Contains(w.Body.String(), "好友缺少 3 部") {
 		t.Fatal("friend totals must count a series with gaps once")
 	}
-	for route, count := range map[string]int{"/": 2, "/?view=give": 3} {
+	if strings.Contains(w.Body.String(), "view=give") {
+		t.Fatal("obsolete link")
+	}
+	for _, route := range []string{"/", "/?peer=bob"} {
+		count := 2
+		view := httptest.NewRecorder()
+		a.routes().ServeHTTP(view, httptest.NewRequest("GET", route, nil))
+		if strings.Contains(view.Body.String(), "view=give") || strings.Contains(view.Body.String(), "待补") || !strings.Contains(view.Body.String(), "对比统计") {
+			t.Fatal("obsolete view or missing statistics")
+		}
 		p := a.page(httptest.NewRequest("GET", route, nil))
 		if p.Total != count || p.Missing != 1 || p.WholeSeries() != 0 {
 			t.Fatalf("wrong totals for %s: %d, gaps %d", route, p.Total, p.Missing)

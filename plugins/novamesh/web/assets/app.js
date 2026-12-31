@@ -564,6 +564,13 @@ document.addEventListener("click", event => {
   if (event.target.closest("#jobs-refresh")) {
     byID("jobs-refresh").href = location.pathname + location.search;
   }
+  const stats = event.target.closest("#toggle-stats");
+  if (stats) {
+    const panel = byID("pair-stats");
+    panel.hidden = !panel.hidden;
+    stats.setAttribute("aria-expanded", String(!panel.hidden));
+    return;
+  }
   const filters = event.target.closest("#filter-toggle");
   if (filters) {
     const open = filters.getAttribute("aria-expanded") === "true";
@@ -666,10 +673,6 @@ function updateBatch(note = "") {
     input.checked = item?.choice === input.value && item.previous === previous;
     if (input.checked) checked.add(work);
   }
-  for (const box of document.querySelectorAll(".select-job")) {
-    const job = box.closest(".job");
-    triState(box, job.querySelectorAll(".batch:checked").length, job.querySelectorAll(".batch").length);
-  }
   bar.hidden = !page.size && !selected.size;
   byID("batch-tools").hidden = !selected.size;
   triState(byID("select-page"), checked.size, page.size);
@@ -758,13 +761,12 @@ document.addEventListener("change", ({target}) => {
   if (target.matches(".batch")) {
     if (!target.checked) selected.delete(target.dataset.work);
     selectionChanged(target.checked && !chooseSource(target));
-  } else if (target.matches("#select-page,.select-job")) {
+  } else if (target.id === "select-page") {
     let limited = false;
-    const scope = target.closest(".job") || document;
-    for (const input of scope.querySelectorAll(".batch")) {
+    for (const input of document.querySelectorAll(".batch")) {
       if (!target.checked) {
         if (input.checked) selected.delete(input.dataset.work);
-      } else if ((scope !== document || !selected.has(input.dataset.work)) && !chooseSource(input)) limited = true;
+      } else if (!selected.has(input.dataset.work) && !chooseSource(input)) limited = true;
     }
     selectionChanged(limited);
   }

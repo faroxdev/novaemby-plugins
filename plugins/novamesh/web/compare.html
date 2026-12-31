@@ -18,11 +18,11 @@
 <table><thead><tr><th>类型</th><th>本机</th><th>好友</th><th>共有</th><th>本机缺少</th><th>好友缺少</th></tr></thead>
 <tbody>
 <tr><th>电影</th><td>{{count .Local.Movies}}</td><td>{{count .Other.Movies}}</td><td>{{count .Common.Movies}}</td>
-<td><a href="{{base}}/?peer={{.Name}}&amp;type=movie">{{count .Mine.Movies}}</a></td><td><a href="{{base}}/?peer={{.Name}}&amp;view=give&amp;type=movie">{{count .Theirs.Movies}}</a></td></tr>
+<td><a href="{{base}}/?peer={{.Name}}&amp;type=movie">{{count .Mine.Movies}}</a></td><td>{{count .Theirs.Movies}}</td></tr>
 <tr><th>整剧</th><td>{{count .Local.TV}}</td><td>{{count .Other.TV}}</td><td>{{count .Common.TV}}</td>
-<td><a href="{{base}}/?peer={{.Name}}&amp;type=tv&amp;filter=whole">{{count .Mine.TV}}</a></td><td><a href="{{base}}/?peer={{.Name}}&amp;view=give&amp;type=tv&amp;filter=whole">{{count .Theirs.TV}}</a></td></tr>
+<td><a href="{{base}}/?peer={{.Name}}&amp;type=tv&amp;filter=whole">{{count .Mine.TV}}</a></td><td>{{count .Theirs.TV}}</td></tr>
 </tbody></table>
-<div class="compare-notes">{{if .Episodes}}<small>已对比 {{count .Comparable}} 部共有剧集的季集编号 · <a href="{{base}}/?peer={{.Name}}&amp;filter=episodes">本机缺少 {{count .GapEpisodes}} 集</a> · <a href="{{base}}/?peer={{.Name}}&amp;view=give&amp;filter=episodes">好友缺少 {{count .TheirEpisodes}} 集</a></small>{{else}}<small>尚未比对单集。双方需在<a href="{{base}}/settings#identity">主机与同步</a>开启「按单集比对」并完成同步。请对方在「好友」页允许你查看季号和集号。</small>{{end}}
+<div class="compare-notes">{{if .Episodes}}<small>已对比 {{count .Comparable}} 部共有剧集的季集编号 · <a href="{{base}}/?peer={{.Name}}&amp;filter=episodes">本机缺少 {{count .GapEpisodes}} 集</a> · 好友缺少 {{count .TheirEpisodes}} 集</small>{{else}}<small>尚未比对单集。双方需在<a href="{{base}}/settings#identity">主机与同步</a>开启「按单集比对」并完成同步。请对方在「好友」页允许你查看季号和集号。</small>{{end}}
 <button class="compact" hx-post="{{base}}/check-sources?peer={{.Name}}" hx-target="next .sample-report" hx-disabled-elt="this"><span class="idle">检查本机来源</span><span class="htmx-indicator">正在检查…</span></button><div class="sample-report" role="status"></div>
 </div>
 </section>

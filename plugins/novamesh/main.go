@@ -77,6 +77,7 @@ type node struct {
 	missed          atomic.Bool
 	progress        scanProgress
 	peerFetch       sync.Mutex
+	manifests       manifestQueue
 	mappingProbe    sync.Mutex
 	changes         changes
 	tasks           taskStore
@@ -350,6 +351,18 @@ func remote(ctx context.Context, p *Peer, route string, out any) error {
 		}
 		lib.etag = res.Header.Get("ETag")
 	}
+	if strings.HasPrefix(route, "/v1/manifest?") && res.StatusCode != 200 {
+		if res.Header.Get("NovaMesh-Catalog") != "" {
+			return peerNotReady
+		}
+		if res.Header.Get("NovaMesh-Manifest") == "unavailable" {
+			return errors.New("好友端未找到可用文件，请核对 STRM 路径、文件数量和 SHA1")
+		}
+		switch res.StatusCode {
+		case 429, 502, 503, 504:
+			return &manifestError{code: res.StatusCode, after: retryDelay(res.Header.Get("Retry-After"))}
+		}
+	}
 	if route == "/v1/catalog" && res.StatusCode == http.StatusServiceUnavailable {
 		switch res.Header.Get("NovaMesh-Catalog") {
 		case "unconfigured":
@@ -365,9 +378,9 @@ func remote(ctx context.Context, p *Peer, route string, out any) error {
 }
 
 type Source struct {
-	Name, Reason, Quality              string
-	Missing                            []int
-	Allowed, Shared, ByLibrary, Manual bool
+	Name, Reason, Quality string
+	Missing               []int
+	Allowed               bool
 }
 type Row struct {
 	Title
@@ -398,10 +411,10 @@ type Page struct {
 	Ready, Configured, HasCatalog, Syncing      bool
 	HasShareDirs, HasDestinations               bool
 	Updated, Query, Type, Peer, Filter, Quality string
-	Give                                        bool
-	Missing                                     int
-	CanBatch                                    bool
-	ListView                                    bool
+
+	Missing  int
+	CanBatch bool
+	ListView bool
 
 	Movies, Series, Multi, Total, PageNo, Pages, Prev, Next int
 	Peers                                                   []string
@@ -423,23 +436,16 @@ func conflict(a, b Title) bool {
 type boardPeer struct {
 	name, reason string
 	library      Library
-	shares       map[string]Share
-	access       fileAccess
-	fileDirs     map[string][]mediaDir
 	gaps         map[string][]int
 	resolved     map[string][]int
 }
 
-func (p boardPeer) source(id string, missing []int, give bool, pending map[string]string) Source {
+func (p boardPeer) source(id string, missing []int, pending map[string]string) Source {
 	src := Source{Name: p.name, Missing: missing, Quality: p.library.Quality[id], Reason: p.reason}
-	if give {
-		_, src.Manual = p.shares[id]
-		src.ByLibrary = p.access.offers(p.fileDirs[id])
-		src.Shared = src.Manual || src.ByLibrary
-	} else if src.Reason != "请刷新" {
+	if src.Reason != "请刷新" {
 		switch {
 		case pending[id] != "":
-			src.Reason = "查看任务"
+			src.Reason = "查看转存"
 		case !p.library.Offers[id] && p.library.Updating:
 			src.Reason = "好友正在更新索引"
 		case !p.library.Offers[id]:
@@ -453,7 +459,7 @@ func (p boardPeer) source(id string, missing []int, give bool, pending map[strin
 func (n *node) page(r *http.Request) Page {
 	q := r.URL.Query()
 	n.mu.RLock()
-	v := Page{Shell: n.shell("补库"), Give: q.Get("view") == "give", Filter: q.Get("filter"), Quality: q.Get("quality"), Configured: n.cfg.catalogReady(), HasCatalog: len(n.own.Titles) > 0, Syncing: n.refreshCancel != nil, Query: q.Get("q"), Type: q.Get("type"), Peer: q.Get("peer"), Updated: "同步中"}
+	v := Page{Shell: n.shell("补库"), Filter: q.Get("filter"), Quality: q.Get("quality"), Configured: n.cfg.catalogReady(), HasCatalog: len(n.own.Titles) > 0, Syncing: n.refreshCancel != nil, Query: q.Get("q"), Type: q.Get("type"), Peer: q.Get("peer"), Updated: "同步中"}
 	v.HasShareDirs = len(n.cfg.prefs.Roots) > 0
 	v.Destinations = n.cfg.Destinations
 	v.HasDestinations = len(n.cfg.Destinations) > 0
@@ -494,14 +500,8 @@ func (n *node) page(r *http.Request) Page {
 		v.Issues = append(v.Issues, "本机片单已过期，点击「刷新清单」后再比对。")
 	}
 	var peers []boardPeer
-	if (v.Give || len(v.Peers) == 1) && v.Peer == "" && len(v.Peers) > 0 {
+	if len(v.Peers) == 1 {
 		v.Peer = v.Peers[0]
-		for _, name := range v.Peers {
-			if len(n.peers[name].Titles) > 0 {
-				v.Peer = name
-				break
-			}
-		}
 	}
 	if v.HasCatalog {
 		for _, name := range v.Peers {
@@ -520,21 +520,10 @@ func (n *node) page(r *http.Request) Page {
 				v.Pairs = append(v.Pairs, match.Comparison)
 			}
 			p := boardPeer{name: name, library: peer, gaps: match.Need, resolved: match.resolved}
-			if v.Give {
-				p.gaps, p.resolved = match.Give, nil
-				pol := n.cfg.policy(name)
-				p.shares = pol.Shares
-				p.access = n.cfg.access(pol)
-				p.fileDirs = own.fileDirs
-			}
 			switch {
 			case stale(peer) || stale(own) || n.status[n.cfg.Name] != "" || n.status[name] != "":
 				p.reason = "请刷新"
-			case v.Give && n.cfg.Peers[name].grant == "":
-				p.reason = "单向连接"
-			case v.Give && (n.source == nil || !v.HasShareDirs):
-				p.reason = "配置分享"
-			case !v.Give && (n.receiver == nil || !v.HasDestinations):
+			case n.receiver == nil || !v.HasDestinations:
 				p.reason = "配置接收"
 			}
 			peers = append(peers, p)
@@ -555,9 +544,9 @@ func (n *node) page(r *http.Request) Page {
 func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]string) {
 	type candidate struct {
 		Title
-		count                     int
-		first                     int32
-		shared, missing, conflict bool
+		count             int
+		first             int32
+		missing, conflict bool
 	}
 	largest, total := 0, 0
 	for _, p := range peers {
@@ -582,10 +571,6 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		return false
 	}
 	for iPeer, p := range peers {
-		have, more := own.Titles, p.library.Titles
-		if v.Give {
-			have, more = more, have
-		}
 		for id, missing := range p.gaps {
 			if now, ok := p.resolved[id]; ok {
 				if len(now) == 0 {
@@ -596,19 +581,19 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			if !quality(p, id) {
 				continue
 			}
-			t := more[id]
-			src := p.source(id, missing, v.Give, pending)
+			t := p.library.Titles[id]
+			src := p.source(id, missing, pending)
 			i, exists := positions[id]
 			if !exists {
 				i = len(items)
-				items = append(items, candidate{Title: t, missing: len(missing) > 0, shared: src.Shared})
+				items = append(items, candidate{Title: t, missing: len(missing) > 0})
 				if positions != nil {
 					positions[id] = i
 				}
 			}
 			x := &items[i]
 			x.count++
-			x.conflict = x.conflict || conflict(x.Title, t) || conflict(have[id], t)
+			x.conflict = x.conflict || conflict(x.Title, t) || conflict(own.Titles[id], t)
 			if x.first == 0 && src.Allowed {
 				x.first = int32(iPeer + 1)
 			}
@@ -631,15 +616,14 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		ready := x.first != 0 && !x.conflict
 		switch {
 		case v.Filter == "whole" && x.missing, v.Filter == "episodes" && !x.missing,
-			v.Filter == "ready" && !ready, v.Filter == "blocked" && ready,
-			v.Filter == "shared" && !x.shared:
+			v.Filter == "ready" && !ready, v.Filter == "blocked" && ready:
 			continue
 		case v.Type != "" && !strings.HasPrefix(x.ID, v.Type+"/"):
 			continue
 		case query != "" && !strings.Contains(strings.ToLower(x.Name+" "+strconv.Itoa(x.Year)+" "+x.ID), query):
 			continue
 		}
-		if ready && !v.Give {
+		if ready {
 			v.Pickable++
 		}
 		filtered = append(filtered, x)
@@ -656,15 +640,13 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 	// Cross-page selection follows the same filters and order as the board.
 	// Only send the first allowed source. No covers, paths or episode lists.
 	if v.Picks != nil {
-		if !v.Give {
-			for _, x := range filtered {
-				if x.first == 0 || x.conflict {
-					continue
-				}
-				v.Picks = append(v.Picks, boardPick{x.ID, x.Name, peers[x.first-1].name})
-				if len(v.Picks) == selectionLimit {
-					break
-				}
+		for _, x := range filtered {
+			if x.first == 0 || x.conflict {
+				continue
+			}
+			v.Picks = append(v.Picks, boardPick{x.ID, x.Name, peers[x.first-1].name})
+			if len(v.Picks) == selectionLimit {
+				break
 			}
 		}
 		return
@@ -685,10 +667,10 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 			if !ok || !quality(p, x.ID) {
 				continue
 			}
-			if !v.Give && len(r.PosterPeers) < 3 && p.library.Posters {
+			if len(r.PosterPeers) < 3 && p.library.Posters {
 				r.PosterPeers = append(r.PosterPeers, p.name)
 			}
-			r.Sources = append(r.Sources, p.source(x.ID, missing, v.Give, pending))
+			r.Sources = append(r.Sources, p.source(x.ID, missing, pending))
 		}
 		if id := own.itemIDs[x.ID]; hostObjectID.MatchString(id) && own.Titles[x.ID].ID == x.ID {
 			r.ItemID = id
@@ -696,7 +678,7 @@ func (v *Page) fillRows(own Library, peers []boardPeer, pending map[string]strin
 		if !r.Conflict && (r.LocalPoster || len(r.PosterPeers) > 0 || r.ItemID != "") {
 			artwork++
 		}
-		v.CanBatch = v.CanBatch || (!v.Give && r.Available && !r.Conflict)
+		v.CanBatch = v.CanBatch || (r.Available && !r.Conflict)
 		v.Rows = append(v.Rows, r)
 	}
 	v.ListView = artwork*2 < len(v.Rows)
@@ -721,6 +703,7 @@ func (n *node) routes() http.Handler {
 	admin.HandleFunc("GET /tasks", n.jobPage)
 	admin.HandleFunc("POST /tasks/delete", n.jobPage)
 	admin.HandleFunc("POST /tasks/cancel", n.jobPage)
+	admin.HandleFunc("POST /tasks/queue", n.jobPage)
 	admin.HandleFunc("POST /peer-sync", n.peerSync)
 	admin.HandleFunc("POST /share/{action}", n.share)
 	admin.HandleFunc("POST /infer", n.infer)
@@ -731,13 +714,31 @@ func (n *node) routes() http.Handler {
 	admin.HandleFunc("POST /friends/{action}", n.friendAction)
 	mux.HandleFunc("POST /v1/pair/request", n.requestPair)
 	mux.HandleFunc("POST /v1/pair/accept", n.acceptPair)
-	admin.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { render(w, "index.html", n.page(r)) })
+	admin.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("view") == "give" {
+			dest := "/friends"
+			if peer := q.Get("peer"); slug.MatchString(peer) {
+				dest += "#permissions-" + peer
+			}
+			http.Redirect(w, r, dest, http.StatusSeeOther)
+			return
+		}
+		render(w, "index.html", n.page(r))
+	})
 	admin.HandleFunc("GET /rows", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if q.Get("select") == "1" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			if q.Get("view") == "give" {
+				fmt.Fprint(w, "[]")
+				return
+			}
 			json.NewEncoder(w).Encode(n.page(r).Picks)
 			return
+		}
+		q.Del("view")
+		if q.Get("filter") == "shared" {
+			q.Del("filter")
 		}
 		for k, v := range q {
 			if len(v) == 1 && v[0] == "" {

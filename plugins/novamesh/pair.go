@@ -264,7 +264,7 @@ func (n *node) showFriends(w http.ResponseWriter, msg string, full bool) {
 			case n.needsFileScan(inf.FileLibraries):
 				inf.FileStatus = "部分库缺少文件索引。请检查选库和目录，重新保存授权以刷新索引。"
 			default:
-				inf.FileStatus = "文件索引已就绪，请对方在「本机待补」点击「同步好友授权」。"
+				inf.FileStatus = "文件索引已就绪，请对方在「补库」点击「同步好友授权」。"
 			}
 		}
 		if msg := n.status[name]; msg != "" {

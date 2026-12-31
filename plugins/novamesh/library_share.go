@@ -170,6 +170,8 @@ func (a fileAccess) resolve(f mediaFile) (string, string) {
 	return "", ""
 }
 
+var errNoManifest = errors.New("未找到匹配的文件清单")
+
 var librarySlots = make(chan struct{}, 4)
 
 func (a fileAccess) manifest(ctx context.Context, d DirectoryReader, files []mediaFile) ([]Video, error) {
@@ -227,5 +229,8 @@ func (a fileAccess) locate(ctx context.Context, d DirectoryReader, files []media
 			}
 		}
 	}
-	return out, validate(out)
+	if validate(out) != nil {
+		return nil, errNoManifest
+	}
+	return out, nil
 }

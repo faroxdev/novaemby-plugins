@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"net/url"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,11 @@ func (d *fakeDrive) List(_ context.Context, dir string) ([]*pb.Entry, error) {
 	if dir != "/cloud/source" && d.saved == "" {
 		return nil, nil
 	}
-	return []*pb.Entry{{FileType: 1, Name: file.Name, Size: file.Size, Hashes: map[uint32]string{2: file.SHA1}}}, nil
+	name := file.Name
+	if d.saved != "" {
+		name = path.Base(d.saved)
+	}
+	return []*pb.Entry{{FileType: 1, Name: name, Size: file.Size, Hashes: map[uint32]string{2: file.SHA1}}}, nil
 }
 func (d *fakeDrive) One(_ context.Context, dest string, _ Video, _ pieceFetcher) error {
 	d.saved = dest
@@ -59,7 +64,7 @@ func TestPeers(t *testing.T) {
 	v := url.Values{"id": {"movie/1"}, "peer": {"a"}}
 	html := post("/preview", v).Body.String()
 	_, tail, ok := strings.Cut(html, `name="digest" value="`)
-	if !ok || !strings.Contains(html, "test.mp4") || !strings.Contains(html, "/local/in") {
+	if !ok || !strings.Contains(html, "test {tmdb-1}.mp4") || !strings.Contains(html, "/local/in") {
 		t.Fatal(html)
 	}
 	digest, _, _ := strings.Cut(tail, `"`)
@@ -88,7 +93,7 @@ func TestPeers(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if d.saved != "/local/in/test.mp4" {
+	if d.saved != "/local/in/test {tmdb-1}.mp4" {
 		t.Fatal(w.Body.String())
 	}
 }

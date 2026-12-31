@@ -199,7 +199,9 @@ func TestDifferenceFiltersAndPagination(t *testing.T) {
 	if p = page("page=999"); p.PageNo != 2 || len(p.Rows) != 3 || p.Rows[2].ID != "movie/129" {
 		t.Fatal("last page")
 	}
-	if p = page("view=give&peer=bob"); !p.Give || p.Total != 3 || p.CanBatch {
-		t.Fatal("share direction")
+	w := httptest.NewRecorder()
+	a.routes().ServeHTTP(w, httptest.NewRequest("GET", "/?view=give&peer=bob", nil))
+	if w.Code != 303 || w.Header().Get("Location") != "/friends#permissions-bob" {
+		t.Fatal(w.Code, w.Header())
 	}
 }

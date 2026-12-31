@@ -22,6 +22,7 @@ type catalogRPC interface {
 type sdkCatalog struct{ host catalogRPC }
 
 var errNativeRead = errors.New("无法读取宿主媒体目录，请检查插件授权、所选库和宿主版本")
+var errMatchConflict = errors.New("宿主返回多个候选或编号冲突，请先核对本机版本")
 var errNativeScope = errors.New("宿主返回的媒体库或条目不符合选择范围，已停止同步")
 
 func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
@@ -203,7 +204,7 @@ func (s sdkCatalog) checkTitle(ctx context.Context, ids []string, id string, pre
 			return nil
 		}
 	default:
-		return errors.New("宿主返回多个候选或编号冲突，请先核对本机版本")
+		return errMatchConflict
 	}
 	return errors.New("本机片库已变化，请刷新片单后重新核对")
 }

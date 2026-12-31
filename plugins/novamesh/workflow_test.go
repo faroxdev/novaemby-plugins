@@ -34,6 +34,7 @@ func (d *fixtureDrive) One(_ context.Context, dest string, v Video, _ pieceFetch
 		return errors.New("CD2 请求原片字节")
 	}
 	dir := filepath.Dir(dest)
+	v.Name = filepath.Base(dest)
 	d.tree[dir] = append(d.tree[dir], fixtureEntry(v))
 	return nil
 }
@@ -143,7 +144,7 @@ func TestFriendScope(t *testing.T) {
 	if page := b.page(httptest.NewRequest("GET", "/", nil)); page.Movies != 2 || page.Missing != 1 {
 		t.Fatal(page)
 	}
-	if page := b.page(httptest.NewRequest("GET", "/?view=give&peer=alice", nil)); page.Movies != 1 || page.Missing != 1 {
+	if page := b.comparison("alice"); page.Theirs.Movies != 1 || page.TheirShows != 1 {
 		t.Fatal(page)
 	}
 	third := &Peer{Endpoint: Endpoint{URL: a.cfg.PublicURL, token: fingerprint("third")}}

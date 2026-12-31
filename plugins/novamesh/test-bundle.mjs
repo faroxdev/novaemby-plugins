@@ -167,7 +167,7 @@ async function smoke() {
     const board = await self.admin("/");
     assert.ok(board.includes(other+"Movie"));
     assert.ok(board.includes("S01 E0"+missing));
-    assert.ok((await self.admin("/?view=give")).includes("S01 E0"+(3-missing)));
+    assert.ok(!board.includes("view=give") && board.includes("好友缺少 1 集"));
     assert.match(await self.admin("/peer-sync?peer="+other,{}),/已同步好友片单/);
   }
   console.log("Packaged plugin passed setup, manual sync, HTTPS pairing, episode comparison and restart.");

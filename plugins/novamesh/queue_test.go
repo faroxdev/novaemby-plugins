@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
+
 	"strings"
 	"testing"
 )
@@ -48,16 +48,13 @@ func TestQueuedTransfer(t *testing.T) {
 		t.Fatal("not deferred or duplicate accepted")
 	}
 	j.Works[1].Quality = "720p"
-	if err := b.execute(t.Context(), &j); err == nil || dst.calls != 0 || j.Works[1].Problem == "" {
-		t.Fatal("quality mismatch not stopped")
+	if err := b.execute(t.Context(), &j); err != nil || dst.calls != 1 || j.Works[1].Problem == "" || j.Works[0].Status("待核对") != "待入库" {
+		t.Fatal("quality mismatch affected another work", err, j)
 	}
-	j = b.tasks.list[j.Key]
-	j.Works = slices.Clone(j.Works)
-	j.Works[1].Quality = "4K"
-	j.Works[1].Problem = ""
-	if err := b.execute(t.Context(), &j); err != nil || dst.calls != 2 || j.Progress() != "2 / 2" {
-		t.Fatal(err, j.Progress())
+	if len(b.tasks.list[j.Key].Works[0].Files) != 1 || j.Works[0].Files[0].Target != "星港来信.2025.1080p {tmdb-11}.mkv" {
+		t.Fatal(j)
 	}
+
 }
 
 func TestTaskDetailsAndDelete(t *testing.T) {

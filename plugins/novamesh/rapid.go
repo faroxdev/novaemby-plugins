@@ -236,9 +236,12 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 }
 
 func receive(ctx context.Context, d Drive, dest string, files []Video) (int, error) {
-	return receiveChecked(ctx, d, dest, files, nil, func(int, string) error { return nil })
+	return receiveChecked(ctx, d, dest, "", files, nil, func(int, string) error { return nil })
 }
-func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, fetch pieceFetcher, progress func(int, string) error) (int, error) {
+
+var errTargetExists = errors.New("目标有同名文件，这部作品未提交")
+
+func receiveChecked(ctx context.Context, d Drive, dest, id string, files []Video, fetch pieceFetcher, progress func(int, string) error) (int, error) {
 	if !browseDir(dest) {
 		return 0, errors.New("目录未配置")
 	}
@@ -251,8 +254,8 @@ func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, fe
 	}
 	for _, x := range a {
 		for _, f := range files {
-			if strings.EqualFold(x.Name, f.Name) {
-				return 0, errors.New("目标有同名文件，这部作品未提交")
+			if strings.EqualFold(x.Name, targetName(id, f.Name)) || (strings.EqualFold(x.Name, f.Name) && (x.Hashes[2] == "" || strings.EqualFold(x.Hashes[2], f.SHA1))) {
+				return 0, errTargetExists
 			}
 		}
 	}
@@ -263,7 +266,7 @@ func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, fe
 		if err := progress(i, "尝试秒传"); err != nil {
 			return i, err
 		}
-		if err := d.One(ctx, path.Join(dest, f.Name), f, fetch); err != nil {
+		if err := d.One(ctx, path.Join(dest, targetName(id, f.Name)), f, fetch); err != nil {
 			return i, err
 		}
 		if err := progress(i, "核验中"); err != nil {
@@ -275,7 +278,7 @@ func receiveChecked(ctx context.Context, d Drive, dest string, files []Video, fe
 		}
 		ok := false
 		for _, x := range after {
-			if !x.Directory && x.Name == f.Name && x.Size == f.Size && strings.EqualFold(x.Hashes[2], f.SHA1) {
+			if !x.Directory && x.Name == targetName(id, f.Name) && x.Size == f.Size && strings.EqualFold(x.Hashes[2], f.SHA1) {
 				ok = true
 				break
 			}

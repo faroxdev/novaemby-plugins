@@ -14,7 +14,7 @@ import (
 
 type Preview struct {
 	ID, Name, Peer, Digest, Default, Quality, Previous string
-	Files                                              []Video
+	Files, Held                                        []Video
 	Total                                              int64
 	Dirs                                               map[string]string
 	Existing                                           map[string]bool
@@ -70,24 +70,16 @@ func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) 
 	if err := host.checkTitle(ctx, ids, id, exists); err != nil {
 		return v, err
 	}
-	if err := remote(ctx, p, "/v1/manifest?id="+id, &v.Files); err != nil {
-		return v, fmt.Errorf("获取授权清单失败，请刷新片单或请好友核对授权 · %w", err)
+	var err error
+	v.Files, err = n.readManifest(ctx, peer, p, id)
+	if err != nil {
+		return v, fmt.Errorf("获取授权清单失败 · %w", err)
 	}
-	if e := validate(v.Files); e != nil {
-		return v, e
+	if err := validate(v.Files); err != nil {
+		return v, err
 	}
-	if strings.HasPrefix(id, "tv/") {
-		v.Files = slices.DeleteFunc(v.Files, func(f Video) bool { return ambiguousEpisode(f.Name) })
-		if len(v.Files) == 0 {
-			return v, errors.New("已跳过合并或集号不明确的文件，没有可选的单集")
-		}
-	}
-	if exists {
-		filtered, e := filesForGap(have, b.Episodes[id], v.Files)
-		if e != nil {
-			return v, e
-		}
-		v.Files = filtered
+	if err := v.classifyFiles(have, b.Episodes[id], exists); err != nil {
+		return v, err
 	}
 	ordered(v.Files)
 	for _, f := range v.Files {
@@ -128,6 +120,9 @@ func (s *taskStore) remaining(v *Preview, previous string) error {
 					remaining[f] = true
 				}
 			}
+		}
+		for _, f := range item.Held {
+			remaining[f] = true
 		}
 		for _, f := range item.Files {
 			if f.State != "已核验" {
@@ -177,7 +172,7 @@ func (n *node) markExisting(ctx context.Context, items []Preview) error {
 		for _, v := range group {
 			v.Existing = map[string]bool{}
 			for _, file := range v.Files {
-				v.Existing[file.Name] = names[strings.ToLower(file.Name)]
+				v.Existing[file.Name] = names[strings.ToLower(v.Target(file))] || names[strings.ToLower(file.Name)]
 			}
 		}
 	}
@@ -301,13 +296,13 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 			if !f.Has(fmt.Sprintf("file_%d_%d", i, k)) {
 				continue
 			}
-			key := strings.ToLower(path.Join(dir, file.Name))
+			key := strings.ToLower(path.Join(dir, v.Target(file)))
 			if targets[key] {
 				result(w, "批次内存在同名目标，请检查目录")
 				return
 			}
 			targets[key] = true
-			work.Files = append(work.Files, TaskFile{Video: file, State: "未执行"})
+			work.Files = append(work.Files, TaskFile{Video: file, Target: v.Target(file), State: "未执行"})
 		}
 		if len(work.Files) == 0 {
 			result(w, "请为每部作品至少选择一个文件")
@@ -349,47 +344,28 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// Resolve all destinations before writing anything. Reuse the first plan and
-// check the rest again just before copying, as earlier transfers may take time.
-func (n *node) prepareQueued(ctx context.Context, j *Job) (Preview, error) {
-	var first Preview
-	targets := map[string]bool{}
-	total := 0
-	for i := range j.Works {
-		w := &j.Works[i]
-		v, err := n.plan(ctx, w.ID, w.Peer)
-		if err != nil {
-			return first, w.failed(err)
-		}
-		if v.binding != w.QueueScope || v.Dirs[w.Label] != w.Dir {
-			return first, w.failed(errors.New("来源或目录发生变化，已停止"))
-		}
-		total += len(v.Files)
-		if total > 1500 {
-			return first, w.failed(errors.New("本批文件数超过 1500，请拆分"))
-		}
-		var files []TaskFile
-		for _, f := range v.Files {
-			if !w.matches(f) {
-				continue
-			}
-			key := strings.ToLower(path.Join(w.Dir, f.Name))
-			if targets[key] {
-				return first, w.failed(errors.New("批次内存在同名目标，请检查目录"))
-			}
-			targets[key] = true
-			files = append(files, TaskFile{Video: f, State: "未执行"})
-		}
-		if len(files) == 0 {
-			return first, w.failed(errors.New("没有符合所选画质的文件"))
-		}
-		w.Files, w.Digest = files, v.Digest
-		if i == 0 {
-			first = v
-		}
-		if err := n.tasks.update(*j); err != nil {
-			return first, err
+// Bind one direct selection immediately before use. There is no eager
+// download of a batch of manifests or second round of identical requests.
+func (w *Work) resolve(v Preview) error {
+	if v.binding != w.QueueScope || v.Dirs[w.Label] != w.Dir {
+		return errors.New("来源或目录发生变化，请重新核对")
+	}
+	for _, f := range v.Held {
+		if w.matches(f) {
+			w.Held = append(w.Held, f)
 		}
 	}
-	return first, nil
+	for _, f := range v.Files {
+		if w.matches(f) {
+			w.Files = append(w.Files, TaskFile{Video: f, Target: v.Target(f), State: "未执行"})
+		}
+	}
+	if len(w.Files) == 0 {
+		if len(w.Held) > 0 {
+			return errUncertain
+		}
+		return errors.New("没有符合所选画质的文件")
+	}
+	w.Digest = v.Digest
+	return nil
 }
