@@ -23,20 +23,28 @@ import (
 //go:embed web/*
 var web embed.FS
 
-func brandName() string { return "NovaMesh" }
-
-var views = template.Must(template.New("app").Funcs(template.FuncMap{"base": func() string { return meshPath }, "brandName": brandName, "resolution": quality, "qualities": func() []string { return []string{"4K", "1080p", "720p", "未知"} }, "dirRow": func(k, v string) map[string]string { return map[string]string{"Name": k, "Dir": v} }, "count": func(n int) string {
-	s := fmt.Sprint(n)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	return s
-}, "kind": func(id string) string {
-	if strings.HasPrefix(id, "movie/") {
-		return "电影"
-	}
-	return "剧集"
-}, "size": func(n int64) string { return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30)) }}).ParseFS(web, "web/*.html"))
+var views = template.Must(template.New("app").Funcs(template.FuncMap{
+	"base":          func() string { return meshPath },
+	"brandName":     func() string { return manifestInfo.Name },
+	"pluginVersion": func() string { return manifestInfo.Version },
+	"resolution":    quality,
+	"qualities":     func() []string { return []string{"4K", "1080p", "720p", "未知"} },
+	"dirRow":        func(k, v string) map[string]string { return map[string]string{"Name": k, "Dir": v} },
+	"count": func(n int) string {
+		s := fmt.Sprint(n)
+		for i := len(s) - 3; i > 0; i -= 3 {
+			s = s[:i] + "," + s[i:]
+		}
+		return s
+	},
+	"kind": func(id string) string {
+		if strings.HasPrefix(id, "movie/") {
+			return "电影"
+		}
+		return "剧集"
+	},
+	"size": func(n int64) string { return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30)) },
+}).ParseFS(web, "web/*.html"))
 
 // Do not return a successful but incomplete page if rendering fails.
 func render(w http.ResponseWriter, name string, model any) {

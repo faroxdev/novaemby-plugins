@@ -23,7 +23,14 @@ if (appBase) {
     ["setup-result", "正在保存主机信息…"],
     ["suggest", "正在核对一个样本，最多等待 5 秒。"]
   ]);
+  // Detached controls can still receive responses, including HX-Replace-Url
+  // from a slow search. Listen on the control itself after it leaves the DOM.
+  function ignoreStaleResponse(event) {
+    if (!event.target.isConnected) event.preventDefault();
+  }
   document.addEventListener("htmx:beforeRequest", ({detail}) => {
+    if (detail.target.id === "workspace") cancelRestore();
+    detail.elt.addEventListener("htmx:beforeOnLoad", ignoreStaleResponse, {once:true});
     if (detail.requestConfig.verb !== "post") return;
     const message = progress.get(detail.target.id);
     if (message) detail.target.textContent = message;
@@ -31,6 +38,10 @@ if (appBase) {
     else if (detail.elt.nextElementSibling?.classList.contains("request-error")) detail.elt.nextElementSibling.remove();
   });
   document.addEventListener("htmx:afterRequest", ({detail}) => {
+    if (detail.target.id === "workspace" && detail.xhr.status >= 400) {
+      navigationError(detail.xhr.status);
+      return;
+    }
     if (detail.requestConfig.verb !== "post" && detail.target.id !== "board") return;
     const code = detail.xhr.status;
     if (code >= 200 && code < 300) return;
@@ -43,13 +54,54 @@ if (appBase) {
       code === 403 ? "请求被拒绝（403），请确认已使用管理员账号登录。" :
       `请求失败（HTTP ${code}），请检查插件运行状态。`;
     if (detail.target.id === "board") {
-      byID("board").querySelector(".request-error")?.remove();
+      detail.target.querySelector(".request-error")?.remove();
       detail.target.prepend(error);
     } else if (progress.has(detail.target.id)) detail.target.replaceChildren(error);
     else if (detail.elt.tagName === "FORM") detail.elt.append(error);
     else detail.elt.after(error);
   });
 }
+
+// Back/forward restores use a separate XHR outside the rail's hx-sync group.
+let restoreRequest;
+function cancelRestore() {
+  restoreRequest?.abort();
+  restoreRequest = null;
+}
+window.addEventListener("popstate", () => {
+  cancelRestore();
+  if (byID("rail")) htmx.trigger("#rail", "htmx:abort");
+}, {capture:true});
+document.addEventListener("htmx:historyCacheMiss", ({detail}) => {
+  restoreRequest = detail.xhr;
+  detail.xhr.addEventListener("loadend", () => {
+    if (restoreRequest === detail.xhr) restoreRequest = null;
+  }, {once:true});
+});
+
+function navigationError(code) {
+  const workspace = byID("workspace");
+  workspace.querySelector(":scope > .request-error")?.remove();
+  const notice = document.createElement("div");
+  notice.className = "notice request-error";
+  notice.setAttribute("role", "alert");
+  notice.textContent = code === 401 || code === 403
+    ? "无法访问该页面，请刷新 NovaEmby 并确认管理员登录状态。"
+    : "页面加载失败，请稍后重新点击导航。";
+  workspace.prepend(notice);
+  setMenu(false);
+}
+document.addEventListener("htmx:sendError", ({detail}) => {
+  if (detail.target.id === "workspace") navigationError();
+});
+document.addEventListener("htmx:beforeSwap", event => {
+  const {target, shouldSwap, serverResponse} = event.detail;
+  // A login page or proxy response has no workspace. Keep the current view.
+  if (target.id === "workspace" && shouldSwap && !serverResponse.includes('id="workspace"')) {
+    event.preventDefault();
+    navigationError();
+  }
+});
 
 document.addEventListener("click", async (event) => {
   const guide = event.target.closest("[data-copy-guide]");
@@ -230,6 +282,7 @@ async function loadLibraries() {
   try {
     choices = await libraryList();
   } catch {
+    if (!options.isConnected) return;
     status.textContent = "未取得宿主库列表，无法识别虚拟库。请检查管理员会话，或手动填写实体库 ID。";
     const manual = byID("library-manual");
     manual.hidden = false;
@@ -240,6 +293,7 @@ async function loadLibraries() {
     return;
   }
 
+  if (!options.isConnected) return;
   const {libraries, virtual} = choices;
   const saved = new Set([...options.querySelectorAll("input")].map(el => el.value));
   // Rebuild even for an empty list so a previously saved virtual ID cannot
@@ -301,8 +355,8 @@ function showPermissions() {
   if (panel?.matches(".peer-controls details")) panel.open = true;
 }
 window.addEventListener("hashchange", showPermissions);
-document.addEventListener("htmx:afterSwap", ({detail}) => {
-  if (detail.target.id === "friends") { labelGrants(); showPermissions(); }
+document.addEventListener("htmx:afterSwap", ({target}) => {
+  if (target.id === "friends") { labelGrants(); showPermissions(); }
 });
 document.addEventListener("htmx:confirm", event => {
   const form = event.detail.elt;
@@ -315,8 +369,6 @@ document.addEventListener("htmx:confirm", event => {
     event.detail.issueRequest(true);
   }
 });
-labelGrants();
-showPermissions();
 
 function updateSyncHelp() {
   const mode = document.querySelector("#identity [name=minutes]");
@@ -335,35 +387,35 @@ if (setup && location.protocol === "https:" && !setup.elements.public.value) {
   setup.elements.public.value = location.origin;
 }
 
-const settingsTabs = byID("settings-tabs");
-if (settingsTabs) {
-  const links = Array.from(settingsTabs.querySelectorAll("a"));
-  const panels = document.querySelectorAll("[data-settings-panel]");
-  function showPanel() {
-    const tab = links.find(link => link.hash === location.hash) || links[0];
-    for (const link of links) {
-      if (link === tab) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
-    }
-    for (const panel of panels) panel.hidden = panel.dataset.settingsPanel !== tab.hash.slice(1);
+function showPanel() {
+  const tabs = byID("settings-tabs");
+  if (!tabs) return;
+  const links = [...tabs.querySelectorAll("a")];
+  const tab = links.find(link => link.hash === location.hash) || links[0];
+  for (const link of links) {
+    if (link === tab) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
-  settingsTabs.addEventListener("click", event => {
-    const tab = event.target.closest("a");
-    if (!tab || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (tab.hash !== location.hash) history.pushState(null, "", tab.hash);
-    showPanel();
-    window.scrollTo(0, 0);
-  });
-  window.addEventListener("hashchange", showPanel);
-  showPanel();
+  for (const panel of document.querySelectorAll("[data-settings-panel]")) {
+    panel.hidden = panel.dataset.settingsPanel !== tab.hash.slice(1);
+  }
 }
+document.addEventListener("click", event => {
+  const tab = event.target.closest("#settings-tabs a");
+  if (!tab || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (tab.hash !== location.hash) history.pushState(null, "", tab.hash);
+  showPanel();
+  window.scrollTo(0, 0);
+});
+window.addEventListener("hashchange", showPanel);
 document.addEventListener("htmx:load", ({detail}) => {
   if (detail.elt.id === "library-picker") loadLibraries();
-  if (detail.elt.id === "identity") updateSyncHelp();
+  if (detail.elt.id === "identity") {
+    updateSyncHelp();
+    document.querySelector("#rail .identity strong").textContent = detail.elt.elements.alias.value;
+  }
 });
-updateSyncHelp();
-loadLibraries();
 
 // With no cover permissions the compact view is usually more useful.
 // A manual choice is local to this browser and survives filtering.
@@ -378,7 +430,6 @@ function restoreLayout() {
     if (view) applyLayout(view === "list");
   } catch {}
 }
-restoreLayout();
 
 // A missing native image can fall back to the scoped thumbnail endpoint.
 // No credentials or image URLs leave the current origin.
@@ -396,7 +447,38 @@ for (const type of ["load", "error"]) {
     if (event.target instanceof HTMLImageElement) showCover(event.target);
   }, true);
 }
-document.querySelectorAll(".cover img").forEach(showCover);
+
+// The rail, theme controls and folder dialog live outside the swapped area.
+// Initialize each new view synchronously, including back/forward restores.
+function initWorkspace() {
+  for (const link of document.querySelectorAll("#rail nav a")) {
+    if (link.pathname === location.pathname || link.pathname === location.pathname + "/") {
+      link.setAttribute("aria-current", "page");
+    } else {
+      link.removeAttribute("aria-current");
+    }
+  }
+  grantLabels = null;
+  showPanel();
+  updateSyncHelp();
+  loadLibraries();
+  labelGrants();
+  showPermissions();
+  restoreLayout();
+  updateBatch();
+  document.querySelectorAll(".cover img").forEach(showCover);
+}
+initWorkspace();
+document.addEventListener("htmx:afterSwap", event => {
+  if (event.target.id !== "workspace") return;
+  setMenu(false);
+  request?.abort();
+  request = pickTarget = null;
+  folder?.close();
+  initWorkspace();
+  window.scrollTo(0, 0);
+  event.target.focus({preventScroll:true});
+});
 
 document.addEventListener("click", event => {
   if (event.target.closest("#switch-layout")) {
@@ -461,8 +543,8 @@ document.addEventListener("change", ({target}) => {
   }
   updateBatch();
 });
-document.addEventListener("htmx:afterSettle", ({detail}) => {
-  if (detail.target.id === "board") {
+document.addEventListener("htmx:afterSettle", ({target}) => {
+  if (target.id === "board") {
     restoreLayout();
     updateBatch();
   }

@@ -310,7 +310,8 @@ func (n *node) friends(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	n.showFriends(w, msg, state == "" && r.Header.Get("HX-Request") != "true")
+	// Navigation also sends HX-Request. Only pairing polls need a fragment.
+	n.showFriends(w, msg, state == "")
 }
 
 func (n *node) pairedNotice() string {

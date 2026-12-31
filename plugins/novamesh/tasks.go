@@ -333,7 +333,7 @@ func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	slices.SortFunc(all, func(a, b Job) int { return b.Created.Compare(a.Created) })
 	tmpl := "tasks.html"
-	if r.Method == "POST" || r.URL.Query().Get("partial") == "1" || r.Header.Get("HX-Request") == "true" {
+	if r.Method == "POST" || r.URL.Query().Get("partial") == "1" {
 		tmpl = "jobList"
 	}
 	render(w, tmpl, struct {

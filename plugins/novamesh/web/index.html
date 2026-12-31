@@ -18,7 +18,7 @@
 {{range .Issues}}<div class="notice" role="status">{{template "icon" "triangle-alert"}}{{.}}</div>{{end}}
 {{if .Ready}}
 <div class="compare-bar">
-  <div class="direction" aria-label="比对方向">
+  <div class="direction" aria-label="比对方向" {{template "navigation"}}>
     <a href="{{base}}/?peer={{.Peer}}&amp;type={{.Type}}&amp;q={{.Query}}{{if or (eq .Filter "episodes") (eq .Filter "whole")}}&amp;filter={{.Filter}}{{end}}" {{if not .Give}}aria-current="page"{{end}}>本机待补</a>
     <a href="{{base}}/?view=give&amp;peer={{.Peer}}&amp;type={{.Type}}&amp;q={{.Query}}{{if or (eq .Filter "episodes") (eq .Filter "whole")}}&amp;filter={{.Filter}}{{end}}" {{if .Give}}aria-current="page"{{end}}>好友待补</a>
   </div>

@@ -31,6 +31,45 @@ func meshTest(t *testing.T) *meshApp {
 	return a
 }
 
+func TestNavigationAndAppearance(t *testing.T) {
+	a := meshTest(t)
+	get := func(path string, query url.Values) string {
+		t.Helper()
+		r := a.serve(nil, &sdk.Request{
+			Context: t.Context(), Method: "GET", Path: meshPath + path, Query: query,
+			Header: http.Header{"Hx-Request": {"true"}}, User: &sdk.User{IsAdmin: true},
+		})
+		if r.Status != http.StatusOK {
+			t.Fatalf("GET %s returned %d", path, r.Status)
+		}
+		return string(r.Body)
+	}
+	checkAppearance := func(html string) {
+		t.Helper()
+		if !strings.Contains(html, `class="version">v`+manifestInfo.Version+`</span>`) ||
+			!strings.Contains(html, meshPath+"/assets/theme.js") || strings.Count(html, `name="appearance"`) != 3 {
+			t.Fatal("missing plugin version or theme controls")
+		}
+	}
+	checkAppearance(get("/", nil))
+	get("/assets/theme.js", nil)
+	if err := a.n.finishSetup("home", "https://example.invalid"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/friends", "/tasks", "/settings"} {
+		html := get(path, nil)
+		checkAppearance(html)
+		if !strings.Contains(html, `hx-target="#workspace"`) || !strings.Contains(html, `id="workspace" hx-history-elt`) {
+			t.Errorf("%s did not return a navigable page", path)
+		}
+	}
+	for _, fragment := range []string{get("/friends", url.Values{"state": {"old-waiting"}}), get("/tasks", url.Values{"partial": {"1"}})} {
+		if strings.Contains(fragment, `id="workspace"`) || !strings.Contains(fragment, "<") {
+			t.Error("polling must return a fragment")
+		}
+	}
+}
+
 func TestMeshAdminAndScope(t *testing.T) {
 	a := meshTest(t)
 	admin := &sdk.User{IsAdmin: true}

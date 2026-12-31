@@ -14,6 +14,10 @@ https://raw.githubusercontent.com/faroxdev/novaemby-plugins/main/index.json
 
 回到商店，找到 **NovaMesh** 并安装。这是第三方未签名插件，可读取容器可访问的文件并联网，请先确认信任来源。已通过上传安装的用户可以从商店点「更新」，保留现有数据并改用仓库更新。也可从 [Releases](https://github.com/faroxdev/novaemby-plugins/releases) 下载 `novamesh-版本.zip` 上传安装，后续更新需再次上传。
 
+## 版本与显示模式
+
+NovaMesh 名称旁显示当前运行的版本。电脑上可在侧栏底部切换「跟随」「白天」「夜间」，手机上先展开导航菜单。默认的「跟随」会在同源内嵌页面中实时跟随 NovaEmby 的明暗主题。独立打开或无法读取宿主主题时，跟随系统设置。手动选择只保存在当前浏览器。
+
 ## 第一次比对
 
 1. **设置主机**。从 NovaEmby 菜单打开 NovaMesh，填写好友能认出的主机名和本机 HTTPS 外网地址，例如 `https://nova.example.com`。每台服务器只填自己的地址。

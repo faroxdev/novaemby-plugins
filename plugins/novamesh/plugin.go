@@ -22,6 +22,19 @@ import (
 //go:embed manifest.json
 var meshManifest []byte
 
+type pluginManifest struct {
+	Name, Version string
+	Routes        []struct{ Method, Path, Auth string }
+}
+
+var manifestInfo = func() pluginManifest {
+	var m pluginManifest
+	if json.Unmarshal(meshManifest, &m) != nil || m.Name == "" || m.Version == "" || len(m.Routes) == 0 {
+		panic("invalid manifest")
+	}
+	return m
+}()
+
 type meshApp struct {
 	n       *node
 	handler http.Handler
@@ -336,14 +349,8 @@ func (a *meshApp) serve(h *sdk.Host, r *sdk.Request) *sdk.Response {
 	return &sdk.Response{Status: w.Code, Header: hdr, Body: w.Body.Bytes()}
 }
 func (a *meshApp) plugin() *sdk.Plugin {
-	var manifest struct {
-		Routes []struct{ Method, Path, Auth string }
-	}
-	if json.Unmarshal(meshManifest, &manifest) != nil || len(manifest.Routes) == 0 {
-		panic("invalid manifest")
-	}
 	routes := map[string]sdk.HandlerFunc{}
-	for _, r := range manifest.Routes {
+	for _, r := range manifestInfo.Routes {
 		auth := "admin"
 		if peerRoute(r.Method, strings.TrimPrefix(r.Path, meshPath)) {
 			auth = "none"

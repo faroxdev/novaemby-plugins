@@ -2,7 +2,7 @@
 <body>
 <main class="setup">
   <div class="setup-card">
-    {{template "brand"}}
+    <div class="setup-tools">{{template "brand"}}{{template "appearance"}}</div>
     <h1>设置你的主机</h1>
     <p>这些信息用于生成邀请链接，所有好友共用。以后可在「主机与同步」修改。</p>
     <form id="setup" class="panel" method="post" hx-post="{{base}}/settings/setup" hx-target="#setup-result" hx-disabled-elt="find button.primary">

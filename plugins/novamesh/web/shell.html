@@ -8,18 +8,27 @@
 <title>{{.}} · {{brandName}}</title>
 <link rel="icon" type="image/svg+xml" href="{{base}}/assets/mark.svg">
 <link rel="preload" href="{{base}}/assets/interface.woff2" as="font" type="font/woff2" crossorigin>
+<script src="{{base}}/assets/theme.js"></script>
 <link rel="stylesheet" href="{{base}}/assets/style.css">
 <script src="{{base}}/assets/htmx.min.js" defer></script>
 <script src="{{base}}/assets/app.js" defer></script>
 </head>{{end}}
 {{define "icon"}}<svg class="icon" aria-hidden="true" focusable="false"><use href="{{base}}/assets/icons.svg#{{.}}"></use></svg>{{end}}
-{{define "brand"}}<span class="brand"><img src="{{base}}/assets/mark.svg" width="36" height="32" alt="">{{brandName}}</span>{{end}}
+{{define "brand"}}<span class="brand"><img src="{{base}}/assets/mark.svg" width="36" height="32" alt="">{{brandName}}<span class="version">v{{pluginVersion}}</span></span>{{end}}
+{{define "appearance"}}
+<fieldset class="appearance" aria-label="显示模式">
+  <label title="跟随 NovaEmby，独立打开时跟随系统"><input type="radio" name="appearance" value="auto" aria-label="跟随 NovaEmby" checked><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>跟随</label>
+  <label><input type="radio" name="appearance" value="light"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>白天</label>
+  <label><input type="radio" name="appearance" value="dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13.5A9 9 0 0 1 10.5 3 9 9 0 1 0 21 13.5Z"/></svg>夜间</label>
+</fieldset>
+{{end}}
+{{define "navigation"}}hx-boost="true" hx-target="#workspace" hx-select="#workspace > *" hx-swap="innerHTML show:none settle:0ms" hx-sync="#rail:replace"{{end}}
 {{define "start"}}
 {{template "head" .Active}}
 <body>
 <div class="shell">
-<aside id="rail">
-  <div class="rail-head"><a href="{{base}}/" aria-label="{{brandName}} 首页">{{template "brand"}}</a>
+<aside id="rail" {{template "navigation"}}>
+  <div class="rail-head"><a href="{{base}}/" aria-label="{{brandName}} v{{pluginVersion}} 首页">{{template "brand"}}</a>
     <button type="button" class="quiet square mobile" aria-label="导航菜单" id="toggle-nav" aria-controls="rail-body" aria-expanded="false">{{template "icon" "menu"}}</button>
   </div>
   <div id="rail-body">
@@ -31,10 +40,11 @@
     </nav>
     <div class="account">
       <div class="identity"><span class="avatar">{{template "icon" "server"}}</span><div><strong>{{.Node}}</strong><small>本机</small></div></div>
+      {{template "appearance"}}
     </div>
   </div>
 </aside>
-<main class="workspace">
+<main class="workspace" id="workspace" hx-history-elt hx-history="false" tabindex="-1">
 <div id="updates" hx-get="{{base}}/updates" hx-trigger="load, every 60s"></div>
 {{end}}
 {{define "finish"}}</main></div>
