@@ -64,6 +64,7 @@ func render(w http.ResponseWriter, name string, model any) {
 const meshPath = "/novamesh"
 
 type node struct {
+	audit           subtitleAudit
 	memo            episodeMemo
 	hostCatalog     nativeCatalog
 	life            context.Context
@@ -751,6 +752,7 @@ func (n *node) routes() http.Handler {
 	mux.HandleFunc("GET /v1/catalog", n.public)
 	mux.HandleFunc("GET /v1/manifest", n.public)
 	mux.HandleFunc("POST /v1/verify", n.public)
+	mux.HandleFunc("POST /v1/subtitles", n.public)
 	admin := http.NewServeMux()
 	admin.HandleFunc("GET /poster", n.poster)
 	mux.HandleFunc("GET /v1/poster", n.public)
@@ -830,6 +832,8 @@ func (n *node) routes() http.Handler {
 		n.startRefresh()
 		render(w, "dashboard", n.page(r))
 	})
+	admin.HandleFunc("GET /tasks/subtitles", n.auditSubtitles)
+	admin.HandleFunc("POST /tasks/subtitles", n.auditSubtitles)
 	admin.HandleFunc("POST /queue", n.transfer)
 	admin.HandleFunc("POST /preview", n.transfer)
 	admin.HandleFunc("POST /receive", n.transfer)

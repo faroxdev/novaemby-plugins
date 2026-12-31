@@ -1,5 +1,11 @@
 {{template "start" .Shell}}
-<div class="heading"><h1>转存</h1><a class="button" href="{{base}}/tasks" id="jobs-refresh">{{template "icon" "refresh-cw"}}刷新</a></div>
+<div class="heading"><h1>转存</h1><a class="button compact" href="{{base}}/tasks/subtitles">核对历史字幕</a><a class="button" href="{{base}}/tasks" id="jobs-refresh">{{template "icon" "refresh-cw"}}刷新</a></div>
+<form class="task-search" action="{{base}}/tasks" method="get">
+<input type="search" name="q" value="{{.Query}}" placeholder="片名、好友或 TMDB ID" aria-label="搜索转存">
+<select name="reason" aria-label="失败原因"><option value="">全部原因</option>{{range $reason,$count:=.Reasons}}<option value="{{$reason}}" {{if eq $.Reason $reason}}selected{{end}}>{{$reason}} · {{$count}}</option>{{end}}</select>
+<label class="clear"><input type="checkbox" name="group" value="1" {{if .Grouped}}checked{{end}}>按提交分组</label>
+<button class="compact">筛选</button>{{if or .Query .Reason .Batch .Grouped}}<a class="quiet" href="{{base}}/tasks">清除筛选</a>{{end}}
+</form>
 <div id="action"></div>
 <div class="matches retry-bar">{{template "batch" true}}</div>
 <div id="jobs">{{template "jobList" .}}</div>
@@ -19,7 +25,7 @@
 <div><strong>{{.Stats.Rate}}</strong><small title="已核验文件占已核验和未确认文件的比例">已尝试文件成功率</small></div>
 <div><strong>{{size .Stats.Bytes}}</strong><small>已核验大小</small></div>
 <div class="task-tools"><a class="button compact" href="{{base}}/tasks?report=1" download>导出脱敏报告</a>
-{{if index .Counts "done"}}<form method="post" hx-post="{{base}}/tasks/delete?state={{.State}}&amp;q={{.Query}}&amp;reason={{.Reason}}&amp;batch={{.Batch}}&amp;group={{if .Grouped}}1{{else}}0{{end}}" hx-target="#jobs" hx-sync="#jobs:replace" hx-confirm="清理所有已完成记录（包括筛选范围外）？保留待入库、待核对和活动任务，不删除 CD2 文件。">
+{{if index .Counts "done"}}<form method="post" hx-post="{{base}}/tasks/delete?state={{.State}}&amp;q={{.Query}}&amp;reason={{.Reason}}&amp;batch={{.Batch}}&amp;group={{if .Grouped}}1{{else}}0{{end}}" hx-target="#jobs" hx-sync="#jobs:replace" hx-confirm="清理后无法再核对这些视频的历史字幕。清理所有已完成记录（包括筛选范围外）？保留待入库、待核对和活动任务，不删除 CD2 文件。">
 <input type="hidden" name="revision" value="{{.Revision}}"><button class="quiet compact" name="completed" value="1">清理全部已完成</button></form>{{end}}</div>
 </div>
 {{if index .Counts ""}}
@@ -73,5 +79,5 @@
 
 {{define "jobFiles"}}
 <small>TMDB · {{.ID}}{{if and (not .Files) (not .Held)}} · 暂无文件清单{{end}}</small>
-<ul>{{range .Files}}<li><span>{{with .Peer}}<b>{{.}}</b> · {{end}}{{if .Target}}{{.Target}}{{else}}{{.Name}}{{end}}<small>{{size .Size}}{{if not .Checked.IsZero}} · {{.Checked.Format "01-02 15:04"}} 核验{{end}}</small></span><code>{{.State}}{{if .Receipt}} · {{.Receipt}}{{end}}</code>{{if .Problem}}<small>{{.Problem}}</small>{{end}}</li>{{end}}{{range .Held}}<li><span>{{.Name}}<small>{{size .Size}}</small></span><code>待定</code></li>{{end}}</ul>
+<ul>{{range .Files}}<li><span>{{with .Peer}}<b>{{.}}</b> · {{end}}{{if .Target}}{{.Target}}{{else}}{{.Name}}{{end}}<small>{{size .Size}}{{if not .Checked.IsZero}} · {{.Checked.Format "01-02 15:04"}} 核验{{end}}</small></span><code>{{.State}}{{if .Receipt}} · {{.Receipt}}{{end}}</code>{{if .Problem}}<small>{{.Problem}}</small>{{end}}{{if .Subtitles}}<small>字幕 · {{.Subtitles}}</small>{{end}}</li>{{end}}{{range .Held}}<li><span>{{.Name}}<small>{{size .Size}}</small></span><code>待定</code></li>{{end}}</ul>
 {{end}}

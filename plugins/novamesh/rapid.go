@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
 	"errors"
 	"fmt"
 	"log"
@@ -218,6 +219,13 @@ func videosInDirFormats(dir string, entries []*pb.Entry, formats string) ([]Vide
 }
 
 func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (err error) {
+	return d.upload(ctx, dest, f, fetch, nil)
+}
+func (d cd) upload(ctx context.Context, dest string, f Video, fetch pieceFetcher, subtitle []byte) (err error) {
+	if subtitle != nil && (fetch != nil || len(subtitle) == 0 || len(subtitle) > maxSubtitle || int64(len(subtitle)) != f.Size || fmt.Sprintf("%X", sha1.Sum(subtitle)) != f.SHA1) {
+		return errors.New("字幕内容未通过校验")
+	}
+	var sent uint64
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	start, e := unary[pb.Start, pb.ID](ctx, d, "StartRemoteUpload", &pb.Start{Path: dest, Size: uint64(f.Size), Hashes: map[uint32]string{2: f.SHA1}})
@@ -250,6 +258,18 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 		switch v := x.Event.(type) {
 		case *pb.Event_Read:
 			read := v.Read
+			if subtitle != nil {
+				size := uint64(len(subtitle))
+				if read.Length == 0 || read.Length > size || read.Offset > size-read.Length || sent+read.Length > size*3 {
+					return errors.New("字幕读取超出文件范围")
+				}
+				sent += read.Length
+				ack, e := unary[pb.ReadData, pb.ReadAck](ctx, d, "RemoteReadData", &pb.ReadData{Id: id, Offset: read.Offset, Length: read.Length, Lazy: read.Lazy, Data: subtitle[read.Offset : read.Offset+read.Length], Last: true})
+				if e != nil || !ack.Success || ack.Received != read.Length || !ack.Last {
+					return errors.New("CD2 未确认字幕写入")
+				}
+				continue
+			}
 			reads := len(chain.Reads)
 			req := verifyRequest{File: f, Ticket: ticket, Offset: read.Offset, Length: read.Length, part: reads + 1}
 			reason := ""
@@ -299,6 +319,9 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 				preprocessing = false
 				continue
 			case 3:
+				if subtitle != nil {
+					continue
+				}
 				return errors.New("CD2 转入普通上传，已取消")
 			default:
 				return fmt.Errorf("CD2 未秒传，状态 %d", v.Status.State)

@@ -187,10 +187,24 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(own)
 		return
 	}
+	subs := r.URL.Path == "/v1/subtitles"
+	var sub subtitleRequest
 	verifying := r.URL.Path == "/v1/verify"
 	var req verifyRequest
 	var locations map[Video]string
 	id := r.URL.Query().Get("id")
+	if subs {
+		if !pol.ShareSubtitles {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.RawQuery != "" || strict(http.MaxBytesReader(w, r.Body, 4096), &sub) != nil || !validID.MatchString(sub.ID) || validateFormats([]Video{sub.File}, access.profile.Videos()) != nil {
+			http.Error(w, "invalid", 400)
+			return
+		}
+		id = sub.ID
+		locations = map[Video]string{}
+	}
 	if verifying {
 		if r.Method != http.MethodPost || r.URL.RawQuery != "" || strict(http.MaxBytesReader(w, r.Body, 4096), &req) != nil ||
 			!validID.MatchString(req.ID) || validateFormats([]Video{req.File}, access.profile.Videos()) != nil || !req.allowed() {
@@ -210,7 +224,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if verifying {
+	if verifying || subs {
 		if manual && (share.Digest == "" || slices.ContainsFunc(share.Dirs, func(dir string) bool { return !under(access.profile.Roots, dir) })) {
 			http.NotFound(w, r)
 			return
@@ -246,7 +260,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		n.mu.RLock()
 		defer n.mu.RUnlock()
 		now := n.cfg.policy(name)
-		if access.profile.Videos() != n.cfg.prefs.Videos() {
+		if access.profile.Videos() != n.cfg.prefs.Videos() || subs && (!now.ShareSubtitles || access.profile.Subtitles() != n.cfg.prefs.Subtitles()) {
 			return false
 		}
 		current, ok := now.Shares[id]
@@ -264,6 +278,10 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	}
 	if !authorized() {
 		http.NotFound(w, r)
+		return
+	}
+	if subs {
+		serveSubtitles(w, r, d, sub, locations[sub.File], access.profile.Subtitles(), authorized)
 		return
 	}
 	if verifying {

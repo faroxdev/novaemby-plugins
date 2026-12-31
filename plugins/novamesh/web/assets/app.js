@@ -385,6 +385,8 @@ document.addEventListener("htmx:confirm", event => {
     if (scope.value === "all") changes.push("开放全部已选库及以后加入的库，并恢复旧版单部文件授权。");
     else if (added("catalogLibrary")) changes.push("新增可见片单 · " + added("catalogLibrary"));
   }
+  const subtitles = form.elements.shareSubtitles;
+  if (subtitles?.checked && !subtitles.defaultChecked) changes.push("允许这位好友读取视频授权范围内的完整外挂字幕文件。");
   const extended = form.elements.extendedVerification;
   if (extended?.checked && !extended.defaultChecked) changes.push("将此好友现有及今后的大文件校验额度从每个文件 1 MiB 提高到 4 MiB。对方可以保存这些真实文件片段。");
   const files = added("fileLibrary");

@@ -19,7 +19,9 @@ import (
 )
 
 type TaskFile struct {
-	Peer string `json:",omitempty"`
+	Subtitles string `json:",omitempty"`
+	Pairing   string `json:",omitempty"`
+	Peer      string `json:",omitempty"`
 	Video
 	State            string
 	Target           string `json:",omitempty"`
@@ -712,6 +714,11 @@ func (n *node) runWork(ctx context.Context, j *Job, w *Work, total *int, targets
 				}
 				indexes = append(indexes, i)
 				f.Target = targetName(w.ID, f.Name)
+				if f.Peer != "" && v.senders[f.Peer] != nil {
+					f.Pairing = policyID(f.Peer, v.senders[f.Peer])
+				} else if v.source != nil {
+					f.Pairing = policyID(w.Peer, v.source)
+				}
 				k := foldedName(w.Dir + "/" + f.Target)
 				if f.Target == "" || targets[k] {
 					w.Problem = "目标文件名重复或编号冲突，请核对"
@@ -766,6 +773,18 @@ func (n *node) runWork(ctx context.Context, j *Job, w *Work, total *int, targets
 			}
 			if err := n.tasks.fileProgress(j, w, indexes[offset+i]); err != nil {
 				return err
+			}
+			if state == "已核验" {
+				name := f.Peer
+				if name == "" {
+					name = w.Peer
+				}
+				n.mu.RLock()
+				enabled := n.cfg.policy(name).ReceiveSubtitles
+				n.mu.RUnlock()
+				if enabled {
+					f.Subtitles = n.syncSubtitles(ctx, *w, *f, true).Status
+				}
 			}
 			return nil
 		})
@@ -938,6 +957,9 @@ func (n *node) jobPage(w http.ResponseWriter, r *http.Request) {
 	paused := s.paused != nil
 	jobs := s.snapshot()
 	s.mu.Unlock()
+	if r.Method == "POST" && r.URL.Path == "/tasks/delete" {
+		n.audit.clear()
+	}
 	sortJobs(jobs)
 	var groups []submission
 	if state == "review" || state == "" {

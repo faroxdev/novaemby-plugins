@@ -58,7 +58,7 @@
 <div class="row-actions"><small>{{$info.Status}}</small>
 {{if $p.URL}}<a href="{{base}}/?peer={{$name}}">{{if $info.Compared}}本机缺少 {{count $info.Mine}} 部{{else}}查看补库{{end}}</a>{{if $info.Compared}}<small>好友缺少 {{count $info.Theirs}} 部</small>{{end}}
 <button class="compact" hx-post="{{base}}/peer-sync?peer={{$name}}" hx-target="#friends" hx-disabled-elt="this"><span class="idle">同步好友</span><span class="htmx-indicator">正在同步…</span></button>{{end}}</div>
-<details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.ExtendedVerification}}校验 4 MiB · {{end}} {{if $info.Restricted}}可见 {{len $info.CatalogLibraries}} 个库 · {{end}} {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
+<details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.ShareSubtitles}}分享字幕 · {{end}}{{if $info.ReceiveSubtitles}}接收字幕 · {{end}}{{if $info.ExtendedVerification}}校验 4 MiB · {{end}} {{if $info.Restricted}}可见 {{len $info.CatalogLibraries}} 个库 · {{end}} {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
 <form class="policy" method="post" hx-post="{{base}}/share/policy" hx-target="find .policy-result">
 <input type="hidden" name="peer" value="{{$name}}">
 <input type="hidden" name="policyKey" value="{{$info.PolicyKey}}">
@@ -82,10 +82,13 @@
 </fieldset>
 {{end}}
 {{if $info.CanShare}}
+<label class="clear"><input type="checkbox" name="shareSubtitles" autocomplete="off" {{if $info.ShareSubtitles}}checked{{end}}>向 {{$name}} 分享已授权视频同目录的匹配字幕（完整文件）</label>
+<small>仅限允许的字幕扩展名。对方可保存完整字幕文件，此权限与视频校验额度独立。</small>
 <label class="clear"><input type="checkbox" name="extendedVerification" value="on" autocomplete="off" {{if $info.ExtendedVerification}}checked{{end}}>允许 {{$name}} 对大于 4 MiB 的授权文件累计读取最多 4 MiB 校验片段</label>
 <small>默认每位好友每个文件累计 1 MiB。片段是真实文件内容，对方可保存。开关适用于该好友已有及今后的文件授权，单独开启不会授权文件。关闭后恢复默认上限，已用额度保留。</small>
 <label class="clear"><input type="checkbox" name="episodes" {{if $info.Episodes}}checked{{end}}>让这位好友查看我的季号和集号，方便比对缺集（需先开启「按单集比对」）</label>{{end}}
 {{if $info.CanShare}}<label class="clear"><input type="checkbox" name="posters" {{if $info.Posters}}checked{{end}}>允许这位好友查看所选库的海报缩略图</label>{{end}}
+{{if $p.URL}}<label class="clear"><input type="checkbox" name="receiveSubtitles" autocomplete="off" {{if $info.ReceiveSubtitles}}checked{{end}}>从 {{$name}} 接收匹配字幕，视频核验成功后自动写入同一目录</label>{{end}}
 {{template "defaults" $info}}<div class="policy-result" role="status"></div><button class="compact primary">保存权限与偏好</button>
 </form>
 {{range $id,$s:=$info.Shares}}<div class="summary"><span>{{with index $info.Titles $id}}{{.Name}}{{end}} <code>{{$id}}</code></span>{{template "revoke" (dirRow $name $id)}}</div>{{end}}

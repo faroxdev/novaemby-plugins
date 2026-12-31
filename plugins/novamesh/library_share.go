@@ -69,6 +69,8 @@ func (n *node) saveFriendPolicy(name string, f url.Values) error {
 	}
 	p.Movie = f.Get("movie")
 	p.TV = f.Get("tv")
+	p.ShareSubtitles = f.Get("shareSubtitles") == "on" && c.Peers[name].grant != ""
+	p.ReceiveSubtitles = f.Get("receiveSubtitles") == "on" && c.Peers[name].URL != ""
 	p.ExtendedVerification = f.Get("extendedVerification") == "on" && c.Peers[name].grant != ""
 	p.Episodes = f.Has("episodes")
 	p.Posters = f.Has("posters")

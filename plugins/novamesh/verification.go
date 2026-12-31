@@ -207,6 +207,12 @@ func (d cd) readPiece(ctx context.Context, file string, q verifyRequest) ([]byte
 	if !q.allowed() {
 		return nil, invalid
 	}
+	return d.readRange(ctx, file, q, false)
+}
+func (d cd) readRange(ctx context.Context, file string, q verifyRequest, wholeSubtitle bool) ([]byte, error) {
+	if q.Length == 0 || q.Length > verifyPiece || q.File.Size < int64(q.Length) || q.Offset > uint64(q.File.Size)-q.Length {
+		return nil, invalid
+	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	link, err := unary[pb.DownloadRequest, pb.DownloadPath](ctx, d, "GetDownloadUrlPath", &pb.DownloadRequest{Path: file, Lazy: true})
@@ -231,7 +237,9 @@ func (d cd) readPiece(ctx context.Context, file string, q verifyRequest) ([]byte
 	}
 	defer res.Body.Close()
 	encoding := res.Header.Get("Content-Encoding")
-	if res.StatusCode != http.StatusPartialContent || res.Header.Get("Content-Range") != fmt.Sprintf("bytes %s/%d", interval, q.File.Size) ||
+	partial := res.StatusCode == http.StatusPartialContent && res.Header.Get("Content-Range") == fmt.Sprintf("bytes %s/%d", interval, q.File.Size)
+	full := wholeSubtitle && res.StatusCode == http.StatusOK && q.Offset == 0 && int64(q.Length) == q.File.Size
+	if !(partial || full) ||
 		res.ContentLength >= 0 && res.ContentLength != int64(q.Length) || encoding != "" && encoding != "identity" {
 		return nil, invalid
 	}

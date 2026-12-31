@@ -20,15 +20,16 @@ type Share struct {
 	Digest, Quality string
 }
 type Policy struct {
-	ExtendedVerification bool     `json:",omitempty"`
-	Restricted           bool     `json:",omitempty"`
-	CatalogLibraries     []string `json:",omitempty"`
-	Shares               map[string]Share
-	FileLibraries        []string `json:",omitempty"`
-	FileScope            string   `json:",omitempty"`
-	Revision             string   `json:",omitempty"`
-	Episodes, Posters    bool
-	Movie, TV            string
+	ShareSubtitles, ReceiveSubtitles bool     `json:",omitempty"`
+	ExtendedVerification             bool     `json:",omitempty"`
+	Restricted                       bool     `json:",omitempty"`
+	CatalogLibraries                 []string `json:",omitempty"`
+	Shares                           map[string]Share
+	FileLibraries                    []string `json:",omitempty"`
+	FileScope                        string   `json:",omitempty"`
+	Revision                         string   `json:",omitempty"`
+	Episodes, Posters                bool
+	Movie, TV                        string
 }
 type Profile struct {
 	VideoFormats, SubtitleFormats string

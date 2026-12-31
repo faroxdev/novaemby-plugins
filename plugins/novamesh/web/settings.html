@@ -54,7 +54,7 @@
 <p>补库只列出能读取、且目标视频扩展名在双方列表中的 STRM。按空格或逗号分隔，可添加或移除格式，忽略大小写和开头的点。</p>
 <label>视频扩展名<input name="videoFormats" required value="{{.Videos}}"></label>
 <label>外挂字幕扩展名<input name="subtitleFormats" required value="{{.Subtitles}}"></label>
-<small>修改视频格式后会重新同步。</small>
+<small>修改视频格式后会重新同步。外挂字幕需在好友页分别开启分享和接收，传输完整文件。</small>
 <hr><h2>接收目录</h2>
 <p>为 CD2 接收目录命名，转存时可改选。密钥已限定到目标文件夹时可直接选 /。</p>
 <div id="dirs">{{range $k,$v:=.Dirs}}{{template "dirRow" (dirRow $k $v)}}{{else}}{{template "dirRow" (dirRow "" "")}}{{end}}</div>

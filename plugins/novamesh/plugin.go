@@ -293,7 +293,7 @@ func (a *meshApp) schedule() {
 
 func peerRoute(method, path string) bool {
 	switch method + " " + path {
-	case "GET /v1/catalog", "GET /v1/poster", "GET /v1/manifest", "POST /v1/verify", "POST /v1/pair/request", "POST /v1/pair/accept":
+	case "GET /v1/catalog", "GET /v1/poster", "GET /v1/manifest", "POST /v1/verify", "POST /v1/subtitles", "POST /v1/pair/request", "POST /v1/pair/accept":
 		return true
 	}
 	return false

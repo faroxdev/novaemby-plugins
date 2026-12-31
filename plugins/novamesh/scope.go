@@ -95,7 +95,7 @@ func (n *node) selectLibraries(f url.Values) error {
 	v.Policies = map[string]Policy{}
 	for name, peer := range c.Peers {
 		old := c.policy(name)
-		v.Policies[policyID(name, peer)] = Policy{Movie: old.Movie, TV: old.TV, Restricted: old.Restricted, CatalogLibraries: slices.DeleteFunc(slices.Clone(old.CatalogLibraries), func(id string) bool { return !slices.Contains(ids, id) })}
+		v.Policies[policyID(name, peer)] = Policy{Movie: old.Movie, TV: old.TV, ReceiveSubtitles: old.ReceiveSubtitles, Restricted: old.Restricted, CatalogLibraries: slices.DeleteFunc(slices.Clone(old.CatalogLibraries), func(id string) bool { return !slices.Contains(ids, id) })}
 	}
 	if err := c.saveProfile(v); err != nil {
 		return err

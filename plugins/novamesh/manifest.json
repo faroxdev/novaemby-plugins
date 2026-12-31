@@ -151,6 +151,24 @@
     },
     {
       "method": "POST",
+      "path": "/novamesh/v1/subtitles",
+      "auth": "none",
+      "timeoutSec": 120
+    },
+    {
+      "method": "GET",
+      "path": "/novamesh/tasks/subtitles",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
+      "path": "/novamesh/tasks/subtitles",
+      "auth": "admin",
+      "timeoutSec": 120
+    },
+    {
+      "method": "POST",
       "path": "/novamesh/v1/verify",
       "auth": "none",
       "timeoutSec": 120
