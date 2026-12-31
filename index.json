@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/novaemby-plugins/tree/main/plugins/novamesh",
       "versions": [
         {
+          "version": "0.6.0",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/novaemby-plugins/releases/download/novamesh-v0.6.0/novamesh-0.6.0.zip",
+          "sha256": "036184a7bbb49eef30d13fb0a043fa824052972d291e0f0b8a5460485725ee9d",
+          "size": 14323660,
+          "changelog": "补库可直接加入后台任务，支持单部和批量转存。\n\n- 按选择时的画质匹配，未筛选时包含全部匹配版本。可统一指定接收目录，或使用默认目录。\n- 展开任务可查看各作品的核验进度和文件状态。开启单集索引后，逐集显示入库结果。\n- 支持删除已停止或已结束的任务记录，保留 CD2 文件。\n- 补全多目录、常见海报名和已授权好友的图片回退，修复切换页面后部分图片不显示的问题。",
+          "releasedAt": 1798694110
+        },
+        {
           "version": "0.5.1",
           "protocol": 1,
           "minServerVersion": "0.18.13",
