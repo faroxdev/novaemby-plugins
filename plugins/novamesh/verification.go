@@ -32,14 +32,41 @@ type verifyRequest struct {
 
 // Only the two bounded lazy reads observed during 115 preprocessing. Never
 // allow an entire file, a third read, or a general-purpose Range proxy.
-func (q verifyRequest) allowed() bool {
-	if q.File.Size <= verifyLimit || q.Length == 0 || q.Length > verifyLimit-verifyPrefix || q.Offset > uint64(q.File.Size)-q.Length {
-		return false
+func (q verifyRequest) allowed() bool { return q.rangeProblem() == "" }
+
+func (q verifyRequest) rangeProblem() string {
+	switch {
+	case q.File.Size <= verifyLimit:
+		return "文件不大于 1 MiB"
+	case q.Length == 0:
+		return "读取长度为零"
+	case q.Length > verifyLimit-verifyPrefix:
+		return "单段超过 896 KiB"
+	case q.Offset > uint64(q.File.Size)-q.Length:
+		return "读取范围超出文件末尾"
+	case q.Ticket == "":
+		if q.Offset != 0 || q.Length != verifyPrefix {
+			return "首段必须从文件开头读取 128 KiB"
+		}
+	case !validKey(q.Ticket):
+		return "第二段校验凭据无效"
+	case q.Offset == 0:
+		return "第二段偏移量不能为零"
 	}
-	if q.Ticket == "" {
-		return q.Offset == 0 && q.Length == verifyPrefix
+	return ""
+}
+
+func (q verifyRequest) readProblem(reads int, lazy, preprocessing bool) string {
+	switch {
+	case !lazy:
+		return "请求不是延迟读取"
+	case reads >= 2:
+		return "每次秒传最多读取两段"
+	case reads == 1 && !preprocessing:
+		return "请求第二段时尚未收到预处理状态"
+	default:
+		return q.rangeProblem()
 	}
-	return validKey(q.Ticket) && q.Offset > 0
 }
 
 type pieceFetcher func(context.Context, verifyRequest) ([]byte, string, error)

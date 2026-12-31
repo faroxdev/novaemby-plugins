@@ -335,6 +335,20 @@ func TestCD2VerificationSequence(t *testing.T) {
 				return bytes.Repeat([]byte{42}, int(q.Length)), next, nil
 			})
 			want := map[string]int32{"ok": 2, "third": 2, "oversize": 1, "missing-stage": 1, "transfer": 1, "bad-ack": 1}[mode]
+			reason := map[string]string{
+				"nonlazy":       "请求不是延迟读取",
+				"oversize":      "单段超过 896 KiB",
+				"third":         "每次秒传最多读取两段",
+				"missing-stage": "尚未收到预处理状态",
+			}[mode]
+			if reason != "" {
+				if err == nil || !strings.Contains(err.Error(), reason) || strings.Contains(err.Error(), ticket) {
+					t.Fatalf("unexpected diagnostic: %v", err)
+				}
+				if mode == "oversize" && !strings.Contains(err.Error(), "第 2 次读取，偏移 400000 字节，长度 1048576 字节") {
+					t.Fatalf("missing range: %v", err)
+				}
+			}
 			wantCalls, wantCancels := int(want), int32(1)
 			if mode == "unapproved" {
 				wantCalls = 1

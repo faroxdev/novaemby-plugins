@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"path"
 	"regexp"
@@ -186,8 +187,11 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 		case *pb.Event_Read:
 			read := v.Read
 			req := verifyRequest{File: f, Ticket: ticket, Offset: read.Offset, Length: read.Length}
-			if !read.Lazy || !req.allowed() || reads >= 2 || reads == 1 && !preprocessing {
-				return errors.New("CD2 请求超出秒传校验范围，已拒绝读取并停止")
+			if reason := req.readProblem(reads, read.Lazy, preprocessing); reason != "" {
+				// Log only protocol metadata. Never serialize the request or the ticket.
+				log.Printf("CD2 拒绝校验读取 reason=%s read=%d offset=%d length=%d size=%d lazy=%t preprocessing=%t",
+					reason, reads+1, req.Offset, req.Length, f.Size, read.Lazy, preprocessing)
+				return fmt.Errorf("CD2 秒传校验已停止 · %s（第 %d 次读取，偏移 %d 字节，长度 %d 字节）", reason, reads+1, req.Offset, req.Length)
 			}
 			if fetch == nil {
 				return errors.New("未配置秒传校验来源")
