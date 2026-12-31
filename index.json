@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/novaemby-plugins/tree/main/plugins/novamesh",
       "versions": [
         {
+          "version": "0.8.1",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/novaemby-plugins/releases/download/novamesh-v0.8.1/novamesh-0.8.1.zip",
+          "sha256": "aaefd0b288c4a8f1fa03c1725c3c310eacaf1bd2a67af20b8c5a953a2debbd4b",
+          "size": 14417895,
+          "changelog": "CD2 秒传校验被拦截时，展开转存明细可查看具体原因、第几次读取、字节偏移和长度。\n\n- 区分片段过长、读取次数过多、位置不符、未进入预处理和非延迟读取等情况。\n- 接收端诊断日志补充文件大小与 CD2 阶段信息，不记录文件名、路径、密钥或校验凭据。\n- 每位好友每个文件的累计校验额度仍为 1 MiB。更新不会自动重试旧记录。",
+          "releasedAt": 1798699251
+        },
+        {
           "version": "0.8.0",
           "protocol": 1,
           "minServerVersion": "0.18.13",
