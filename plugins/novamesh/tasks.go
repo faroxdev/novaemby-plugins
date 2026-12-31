@@ -567,6 +567,7 @@ func (n *node) runWork(ctx context.Context, j *Job, w *Work, total *int, targets
 		}
 		n.mu.RLock()
 		receiver := n.receiver
+		formats := n.cfg.prefs.Videos()
 		same := n.cfg.Peers[w.Peer] == v.source && n.cfg.Destinations[w.Label] == w.Dir
 		n.mu.RUnlock()
 		if !same || receiver == nil {
@@ -579,7 +580,7 @@ func (n *node) runWork(ctx context.Context, j *Job, w *Work, total *int, targets
 		for i, pos := range indexes[offset:] {
 			files[i] = w.Files[pos].Video
 		}
-		completed, e := receiveChecked(ctx, receiver, w.Dir, w.ID, files, n.fetchVerification(v), func(i int, state string) error {
+		completed, e := receiveChecked(context.WithValue(ctx, videoFormatsKey{}, formats), receiver, w.Dir, w.ID, files, n.fetchVerification(v), func(i int, state string) error {
 			if state == "尝试秒传" {
 				n.tasks.mu.Lock()
 				paused := n.tasks.paused != nil

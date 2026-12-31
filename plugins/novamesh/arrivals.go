@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path"
@@ -27,8 +28,10 @@ type receipt struct {
 // The host event handler must never wait for an SDK call or hold an event body.
 func (a *meshApp) queueItem(e itemEvent) {
 	if !hostObjectID.MatchString(e.item) || e.item == "0" || e.item == "null" {
+		a.n.memo.invalidate("")
 		return
 	}
+	a.n.memo.invalidate(e.item)
 	select {
 	case a.items <- e:
 	default:
@@ -206,9 +209,8 @@ func (a *meshApp) applyItems(ctx context.Context, group map[[2]string]itemEvent)
 		if !episodes {
 			r.episode = 0
 		}
-		if e.removed || r.title != "" {
-			rows = append(rows, r)
-		}
+		// An explicit metadata correction can also remove a previous match.
+		rows = append(rows, r)
 	}
 	if len(rows) == 0 {
 		return true
@@ -254,6 +256,18 @@ func (n *node) recordItems(rows []receipt) error {
 			if err = deleted.Err(); err != nil {
 				return err
 			}
+			continue
+		}
+		// An item may be re-identified without a deletion event. Retire the
+		// old overlay even if the new title is already in the full snapshot.
+		var old string
+		err := tx.QueryRow("DELETE FROM local_receipts WHERE library=? AND item=? AND (series<>? OR title<>? OR episode<>?) RETURNING title", r.library, r.item, r.series, r.title, r.episode).Scan(&old)
+		if err == nil {
+			affected[old] = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if r.title == "" {
 			continue
 		}
 		if n.own.Titles[r.title].ID != "" && (r.episode == 0 || slices.Contains(n.own.Episodes[r.title], r.episode)) {

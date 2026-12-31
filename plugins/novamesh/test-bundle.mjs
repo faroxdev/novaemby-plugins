@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { writeFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,8 @@ const base = "/novamesh";
 const peers = [];
 // Optional Linux stress case. Pass --large after the key, inside the same
 // memory-limited container. Generate one SDK page at a time.
-const large = process.argv.includes("--large");
+const cached = process.argv.includes("--cached");
+const large = cached || process.argv.includes("--large");
 function catalogPage(type, {cursor = 0, limit}) {
   const count = {Movie:10000,Series:5000,Episode:100000}[type];
   const nextCursor = Math.min(count, cursor+limit);
@@ -55,7 +56,9 @@ async function host(name, movie, episode) {
         assert.deepEqual(params.libraryIds, ["7"]);
         if (large) return send({id,result:catalogPage(type,params)});
         const tmdb = type === "Movie" ? movie : "50";
-        const item = {libraryId:"7", type, name:name+type, id:type+"-1", providerIds:{Tmdb:tmdb}};
+        const local = join(dataDir,type+".strm");
+        writeFileSync(local,"/videos/"+name+(type==="Episode"?".S01E0"+episode:"")+".mkv");
+        const item = {path:local,libraryId:"7", type, name:name+type, id:type+"-1", providerIds:{Tmdb:tmdb}};
         send({id,result:{items:[item],hasMore:false}});
       } else if (method === "host.item") {
         if (large) {
@@ -96,14 +99,15 @@ async function host(name, movie, episode) {
     return Buffer.from(response.body||"", "base64").toString();
   }
   const server = createServer(tls, async (req,res) => {
-    const path = req.url;
+    const url = new URL(req.url,"https://127.0.0.1");
+    const path = url.pathname;
     assert.ok(path.startsWith(base+"/v1/"));
     const headers = {};
     if (req.headers["x-novamesh-token"]) headers["X-Novamesh-Token"] = [req.headers["x-novamesh-token"]];
     if (req.headers["if-none-match"]) headers["If-None-Match"] = [req.headers["if-none-match"]];
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    const r = await rpc("http",{method:req.method, path, route:path, headers, body:Buffer.concat(chunks).toString("base64")});
+    const r = await rpc("http",{method:req.method, path, route:path, query:Object.fromEntries([...url.searchParams].map(([k,v])=>[k,[v]])), headers, body:Buffer.concat(chunks).toString("base64")});
     res.writeHead(r.status,r.headers);
     res.end(Buffer.from(r.body||"", "base64"));
   });
@@ -116,16 +120,17 @@ async function host(name, movie, episode) {
   assert.equal(reads,0);
   await admin("/settings/setup",{alias:name,public:origin});
   assert.match(await guide(),/勾选/);
-  await admin("/settings/profile",{section:"identity",alias:name,public:origin,minutes:"0",indexEpisodes:"on"});
+  await admin("/settings/profile",{section:"identity",alias:name,public:origin,minutes:cached?"60":"0",indexEpisodes:"on",...(cached?{cacheEpisodes:"on"}:{})});
   const selection=(await admin("/settings")).match(/name="selection" value="([^"]+)"/)[1];
   if (large) {
     for (let pass=1; pass<=2; pass++) {
       const start = Date.now();
       if (pass===1) await admin("/settings/libraries",{library:"7",selection});
+      else if (cached) await rpc("task.run",{key:"CatalogSync",runId:String(seq)});
       else await admin("/refresh",{});
       while ((await guide()).includes("片单同步中")) await wait(200);
       assert.match(await guide(),/邀请链接/);
-      assert.equal(details,pass*100000);
+      assert.equal(details,cached?100000:pass*100000);
       const peak = readFileSync("/proc/"+child.pid+"/status","utf8").match(/VmHWM:\s+(\d+)/)[1]/1024;
       console.log({pass,details,elapsedSeconds:(Date.now()-start)/1000,peakRSSMiB:peak});
       assert.ok(peak<256);

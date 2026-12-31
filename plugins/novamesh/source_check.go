@@ -97,14 +97,14 @@ func sampleSource(ctx context.Context, d DirectoryReader, p Profile, own Library
 		}
 	}
 	for _, x := range entries {
-		if !x.Directory && x.FileType == 1 && videoExt.MatchString(x.Name) {
+		if !x.Directory && x.FileType == 1 && allows(p.Videos(), x.Name) {
 			s.Files++
 			if !x.Forbidden && hashRE.MatchString(strings.ToUpper(x.Hashes[2])) {
 				s.Hashes++
 			}
 		}
 	}
-	_, err = videosInDir(s.Dir, entries)
+	_, err = videosInDirFormats(s.Dir, entries, p.Videos())
 	if err != nil {
 		s.Status = err.Error()
 		return s

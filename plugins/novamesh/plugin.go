@@ -240,7 +240,11 @@ func (a *meshApp) changed(_ *sdk.Host, ev sdk.Event) {
 	if id != "" && id != "null" && !slices.Contains(a.n.cfg.prefs.LibraryIDs, id) {
 		return
 	}
-	if a.itemChange(ev, id) || a.n.cfg.prefs.Minutes == 0 {
+	if a.itemChange(ev, id) {
+		return
+	}
+	a.n.memo.invalidate("")
+	if a.n.cfg.prefs.Minutes == 0 {
 		return
 	}
 	select {

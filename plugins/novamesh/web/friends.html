@@ -58,11 +58,17 @@
 <div class="row-actions"><small>{{$info.Status}}</small>
 {{if $p.URL}}<a href="{{base}}/?peer={{$name}}">{{if $info.Compared}}本机缺少 {{count $info.Mine}} 部{{else}}查看补库{{end}}</a>{{if $info.Compared}}<small>好友缺少 {{count $info.Theirs}} 部</small>{{end}}
 <button class="compact" hx-post="{{base}}/peer-sync?peer={{$name}}" hx-target="#friends" hx-disabled-elt="this"><span class="idle">同步好友</span><span class="htmx-indicator">正在同步…</span></button>{{end}}</div>
-<details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.ExtendedVerification}}校验 4 MiB · {{end}} {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
+<details id="permissions-{{$name}}"><summary>共享权限与接收目录 · {{if $info.ExtendedVerification}}校验 4 MiB · {{end}} {{if $info.Restricted}}可见 {{len $info.CatalogLibraries}} 个库 · {{end}} {{if $info.Suspended}}整库授权已暂停{{else}}已授权 {{len $info.FileLibraries}} 个库{{end}}{{if $info.Shares}} · 单独授权 {{len $info.Shares}} 部{{end}}</summary>
 <form class="policy" method="post" hx-post="{{base}}/share/policy" hx-target="find .policy-result">
 <input type="hidden" name="peer" value="{{$name}}">
 <input type="hidden" name="policyKey" value="{{$info.PolicyKey}}">
 {{if $info.CanShare}}
+<fieldset class="file-grants catalog-scope">
+<legend>片单可见范围</legend>
+<select name="visibility" aria-label="片单可见范围"><option value="all">全部已选媒体库</option><option value="selected" {{if $info.Restricted}}selected{{end}}>仅以下媒体库</option></select>
+<div class="limited-libraries"><small>不勾选任何库将关闭这位好友的片单。限定范围时暂停旧版单部授权，文件授权必须在可见范围内。</small>
+<div class="grant-grid">{{range $id:=$info.LibraryIDs}}<label class="clear"><input type="checkbox" name="catalogLibrary" value="{{$id}}" {{if $info.Visible $id}}checked{{end}}><span data-library-id="{{$id}}">媒体库 {{$id}}</span></label>{{end}}</div></div>
+</fieldset>
 <fieldset class="file-grants">
 <legend>按媒体库授权文件</legend>
 {{if $info.FileStatus}}<p class="notice">{{$info.FileStatus}}</p>{{end}}

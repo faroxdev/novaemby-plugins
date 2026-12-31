@@ -49,6 +49,7 @@ func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) 
 	v := Preview{ID: id, Name: t.Name, Peer: peer, Dirs: n.cfg.Destinations, Default: label, source: p}
 	version := n.receiverVersion
 	host, ids := n.hostCatalog, n.cfg.prefs.LibraryIDs
+	formats := n.cfg.prefs.Videos()
 	scope := n.binding(localSource)
 	n.mu.RUnlock()
 	if arrived && len(diffEpisodes(have, b.Episodes[id])) == 0 {
@@ -75,7 +76,7 @@ func (n *node) transferPlan(ctx context.Context, id, peer string, resolve bool) 
 	if err != nil {
 		return v, fmt.Errorf("获取授权清单失败 · %w", err)
 	}
-	if err := validate(v.Files); err != nil {
+	if err := validateFormats(v.Files, formats); err != nil {
 		return v, err
 	}
 	if err := v.classifyFiles(have, b.Episodes[id], exists); err != nil {
@@ -167,12 +168,12 @@ func (n *node) markExisting(ctx context.Context, items []Preview) error {
 		}
 		names := map[string]bool{}
 		for _, x := range entries {
-			names[strings.ToLower(x.Name)] = true
+			names[foldedName(x.Name)] = true
 		}
 		for _, v := range group {
 			v.Existing = map[string]bool{}
 			for _, file := range v.Files {
-				v.Existing[file.Name] = names[strings.ToLower(v.Target(file))] || names[strings.ToLower(file.Name)]
+				v.Existing[file.Name] = names[foldedName(v.Target(file))] || names[foldedName(file.Name)]
 			}
 		}
 	}
@@ -296,7 +297,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request) {
 			if !f.Has(fmt.Sprintf("file_%d_%d", i, k)) {
 				continue
 			}
-			key := strings.ToLower(path.Join(dir, v.Target(file)))
+			key := foldedName(path.Join(dir, v.Target(file)))
 			if targets[key] {
 				result(w, "批次内存在同名目标，请检查目录")
 				return

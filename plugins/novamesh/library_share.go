@@ -55,6 +55,18 @@ func (n *node) saveFriendPolicy(name string, f url.Values) error {
 	if len(selected) > 0 && (!c.catalogReady() || n.source == nil || len(c.prefs.Roots) == 0 || c.Peers[name].grant == "") {
 		return errors.New("请先选择媒体库，并设置 CD2 只读连接和分享目录")
 	}
+	if f.Has("visibility") {
+		p.Restricted = f.Get("visibility") == "selected"
+		if !p.Restricted && f.Get("visibility") != "all" {
+			return invalid
+		}
+		p.CatalogLibraries = nil
+		if p.Restricted {
+			p.CatalogLibraries = slices.Clone(f["catalogLibrary"])
+			slices.Sort(p.CatalogLibraries)
+			p.CatalogLibraries = slices.Compact(p.CatalogLibraries)
+		}
+	}
 	p.Movie = f.Get("movie")
 	p.TV = f.Get("tv")
 	p.ExtendedVerification = f.Get("extendedVerification") == "on" && c.Peers[name].grant != ""
@@ -71,7 +83,8 @@ func (n *node) saveFriendPolicy(name string, f url.Values) error {
 	added := slices.ContainsFunc(selected, func(id string) bool { return !slices.Contains(prev, id) })
 	// A crash can leave the grant saved but its scan unfinished. Saving
 	// the same selection should repair that index, even in manual mode.
-	if added || n.refreshCancel == nil && n.needsFileScan(selected) {
+	needParts := p.Restricted && len(p.CatalogLibraries) > 0 && len(c.prefs.LibraryIDs) > 1 && len(n.own.parts) == 0
+	if added || n.refreshCancel == nil && (n.needsFileScan(selected) || needParts) {
 		// Start an inventory pass for new libraries without discarding the last
 		// complete title snapshot. An older in-flight scan cannot replace this one.
 		if n.refreshCancel != nil {
@@ -148,7 +161,7 @@ func (a fileAccess) resolve(f mediaFile) (string, string) {
 	loc := f.location()
 	dir := mapDir(a.profile, loc.dir)
 	if !loc.strm {
-		if dir == "" || !videoExt.MatchString(f.Path) {
+		if dir == "" || !allows(a.profile.Videos(), f.Path) {
 			return "", ""
 		}
 		return dir, path.Base(f.Path)
@@ -158,7 +171,7 @@ func (a fileAccess) resolve(f mediaFile) (string, string) {
 		return "", ""
 	}
 	defer root.Close()
-	target := readSTRM(root, path.Base(f.Path))
+	target := readStreamPath(root, path.Base(f.Path), a.profile.Videos())
 	if target == "" {
 		return "", ""
 	}
@@ -222,7 +235,7 @@ func (a fileAccess) locate(ctx context.Context, d DirectoryReader, files []media
 				continue
 			}
 			v := Video{x.Name, x.Size, strings.ToUpper(x.Hashes[2])}
-			if validate([]Video{v}) == nil {
+			if validateFormats([]Video{v}, a.profile.Videos()) == nil {
 				out = append(out, v)
 				if locations != nil {
 					locations[v] = path.Join(dir, v.Name)
@@ -230,7 +243,7 @@ func (a fileAccess) locate(ctx context.Context, d DirectoryReader, files []media
 			}
 		}
 	}
-	if validate(out) != nil {
+	if validateFormats(out, a.profile.Videos()) != nil {
 		return nil, errNoManifest
 	}
 	return out, nil

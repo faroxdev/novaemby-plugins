@@ -26,6 +26,9 @@ var errMatchConflict = errors.New("宿主返回多个候选或编号冲突，请
 var errNativeScope = errors.New("宿主返回的媒体库或条目不符合选择范围，已停止同步")
 
 func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
+	return s.readerWithMemo(ids, fileIDs, episodePass{})
+}
+func (s sdkCatalog) readerWithMemo(ids, fileIDs []string, pass episodePass) catalogBrowse {
 	return func(ctx context.Context, kind string, report scanReport, visit func(catalogItem)) error {
 		if len(ids) == 0 {
 			return errNativeScope
@@ -59,16 +62,7 @@ func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
 				}
 				var details []*sdk.Item
 				if kind == "Episode" {
-					// Bound host load even on very fast local installations.
-					if delay := 25*time.Millisecond - time.Since(burst); delay > 0 {
-						select {
-						case <-ctx.Done():
-							return ctx.Err()
-						case <-time.After(delay):
-						}
-					}
-					burst = time.Now()
-					details, err = s.episodeDetails(ctx, batch)
+					details, err = s.episodeDetails(ctx, batch, pass, &burst)
 					if err != nil {
 						return err
 					}
@@ -147,15 +141,35 @@ func (s catalogIDs) add(id string) bool {
 
 // The SDK list omits the series ID and episode numbers. Fetch a bounded
 // window concurrently, but visit it in catalog order on the scanning goroutine.
-func (s sdkCatalog) episodeDetails(parent context.Context, batch []sdk.CatalogItem) ([]*sdk.Item, error) {
+func (s sdkCatalog) episodeDetails(parent context.Context, batch []sdk.CatalogItem, pass episodePass, burst *time.Time) ([]*sdk.Item, error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	out := make([]*sdk.Item, len(batch))
+	save := make([]func(*sdk.Item), len(batch))
+	missing := false
+	for i, item := range batch {
+		out[i], save[i] = pass.details(item)
+		missing = missing || out[i] == nil
+	}
+	if !missing {
+		return out, parent.Err()
+	}
+	if delay := 25*time.Millisecond - time.Since(*burst); delay > 0 {
+		select {
+		case <-parent.Done():
+			return nil, parent.Err()
+		case <-time.After(delay):
+		}
+	}
+	*burst = time.Now()
 	var wg sync.WaitGroup
 	const workers = 4
 	for start := range min(workers, len(batch)) {
 		wg.Go(func() {
 			for i := start; i < len(batch) && ctx.Err() == nil; i += workers {
+				if out[i] != nil {
+					continue
+				}
 				item := batch[i]
 				d, err := s.host.Item(ctx, item.ID)
 				if err != nil || d == nil {
@@ -167,6 +181,9 @@ func (s sdkCatalog) episodeDetails(parent context.Context, batch []sdk.CatalogIt
 					return
 				}
 				out[i] = d
+				if save[i] != nil {
+					save[i](d)
+				}
 			}
 		})
 	}

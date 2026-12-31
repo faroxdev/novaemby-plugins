@@ -35,6 +35,15 @@ const schema = `
  etag TEXT NOT NULL, syncing INTEGER NOT NULL, skipped INTEGER NOT NULL,
  abnormal INTEGER NOT NULL, episode_error TEXT NOT NULL, episode_count INTEGER NOT NULL
  ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS stream_indexes(
+ source TEXT PRIMARY KEY REFERENCES snapshots(source) ON DELETE CASCADE,
+ body BLOB NOT NULL
+ ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS library_parts(
+ source TEXT NOT NULL REFERENCES snapshots(source) ON DELETE CASCADE,
+ library TEXT NOT NULL,title TEXT NOT NULL,body BLOB NOT NULL,
+ PRIMARY KEY(source,library,title)
+ ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS local_receipts(
  source TEXT NOT NULL REFERENCES snapshots(source) ON DELETE CASCADE,
  library TEXT NOT NULL, item TEXT NOT NULL, series TEXT NOT NULL,
@@ -79,13 +88,13 @@ func (n *node) binding(src string) string {
 			return ""
 		}
 		p := n.cfg.prefs
-		return fingerprint([]any{"host", p.ServerID, p.LibraryIDs, p.IndexEpisodes})
+		return fingerprint([]any{"host", p.ServerID, p.LibraryIDs, p.IndexEpisodes, p.Videos()})
 	}
 	p := n.cfg.Peers[src]
 	if p == nil || p.URL == "" {
 		return ""
 	}
-	return policyID(src, p)
+	return fingerprint([]any{policyID(src, p), n.cfg.prefs.Videos()})
 }
 func (n *node) openCatalog() error {
 	filename := filepath.Join(n.cfg.dataDir, n.cfg.Name+".catalog.db")
@@ -179,7 +188,18 @@ func (c catalogStore) read(src string) (Library, error) {
 		return l, err
 	}
 	l.Updated = time.Unix(0, updated)
+	if err := l.loadStreams(c, src); err != nil && err != sql.ErrNoRows {
+		return l, err
+	}
 	if src == localSource {
+		parts, err := c.loadParts()
+		if err != nil {
+			return l, err
+		}
+		l.parts = parts
+		if parts != nil {
+			l.partVersion = fingerprint(parts)
+		}
 		l.fileDirs = map[string][]mediaDir{}
 		files, err := c.db.Query("SELECT title,library,path FROM local_file_paths WHERE source=?", src)
 		if err != nil {
@@ -265,7 +285,7 @@ func (c catalogStore) read(src string) (Library, error) {
 // Write one complete source in a transaction. Local STRM paths never enter
 // the peer catalog. Binding prevents restoration after a credential change.
 func writeSource(tx *sql.Tx, src, binding string, l Library) error {
-	if binding == "" || len(l.Titles) == 0 || l.Updated.IsZero() {
+	if binding == "" || len(l.Titles) == 0 && !l.STRM || l.Updated.IsZero() {
 		return invalid
 	}
 	if _, err := tx.Exec("DELETE FROM snapshots WHERE source=?", src); err != nil {
@@ -280,6 +300,20 @@ func writeSource(tx *sql.Tx, src, binding string, l Library) error {
 	}
 	if _, err := tx.Exec("INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?)", src, binding, l.Updated.UnixNano(), l.etag, l.Updating, l.skipped, l.abnormal, l.episodeError, count); err != nil {
 		return err
+	}
+	if l.STRM || l.streams != nil {
+		raw, err := json.Marshal(l.streams)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO stream_indexes VALUES(?,?)", src, raw); err != nil {
+			return err
+		}
+	}
+	if src == localSource {
+		if err := l.parts.save(tx); err != nil {
+			return err
+		}
 	}
 	if src == localSource && len(l.itemIDs) > 0 {
 		ids, err := json.Marshal(l.itemIDs)
@@ -439,7 +473,7 @@ func (n *node) finishInterruptedPass() error {
 func (n *node) persistOwn(next Library) error {
 	old := n.own
 	if n.catalog.db != nil && old.titleVersion != "" && old.titleVersion == next.titleVersion &&
-		old.episodeVersion == next.episodeVersion && !old.Updating && maps.Equal(old.itemIDs, next.itemIDs) &&
+		old.streamVersion == next.streamVersion && old.partVersion == next.partVersion && old.episodeVersion == next.episodeVersion && !old.Updating && maps.Equal(old.itemIDs, next.itemIDs) &&
 		maps.EqualFunc(old.paths, next.paths, slices.Equal[[]string]) &&
 		old.episodeError != legacyIndexTooLarge && old.fileHash == next.fileHash && maps.EqualFunc(old.fileDirs, next.fileDirs, slices.Equal[[]mediaDir]) {
 		res, err := n.catalog.db.Exec("UPDATE snapshots SET updated=?, skipped=?, abnormal=?, episode_error=? WHERE source=? AND binding=?", next.Updated.UnixNano(), next.skipped, next.abnormal, next.episodeError, localSource, n.binding(localSource))

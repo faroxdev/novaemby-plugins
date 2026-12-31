@@ -156,6 +156,11 @@ func TestMeshPairingRestartAndTransfer(t *testing.T) {
 		if err := m.n.cfg.saveProfile(v); err != nil {
 			t.Fatal(err)
 		}
+		dir := t.TempDir()
+		m.n.hostCatalog.(sdkCatalog).host.(*testCatalog).streamDir = dir
+		if err := os.WriteFile(filepath.Join(dir, "movie.strm"), []byte("/cloud/movies/extra/test.mp4"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		m.n.refresh()
 		return srv
 	}
@@ -257,7 +262,7 @@ func TestMeshPairingRestartAndTransfer(t *testing.T) {
 		m.n.mu.RLock()
 		pair := m.n.comparison(name)
 		m.n.mu.RUnlock()
-		if pair.Mine.Movies != 1 || pair.Theirs.Movies != 1 || pair.Common.TV != 1 || pair.Common.Movies != 1 {
+		if pair.Mine.Movies != 1 || pair.Theirs.Movies != 1 || pair.Common.TV != 0 || pair.Common.Movies != 1 {
 			t.Fatal("pair comparison unavailable", name)
 		}
 	}

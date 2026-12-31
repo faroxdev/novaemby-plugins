@@ -20,7 +20,9 @@ type Share struct {
 	Digest, Quality string
 }
 type Policy struct {
-	ExtendedVerification bool `json:",omitempty"`
+	ExtendedVerification bool     `json:",omitempty"`
+	Restricted           bool     `json:",omitempty"`
+	CatalogLibraries     []string `json:",omitempty"`
 	Shares               map[string]Share
 	FileLibraries        []string `json:",omitempty"`
 	FileScope            string   `json:",omitempty"`
@@ -29,16 +31,18 @@ type Policy struct {
 	Movie, TV            string
 }
 type Profile struct {
-	ServerID         string   `json:",omitempty"`
-	LibraryIDs       []string `json:",omitempty"`
-	IndexEpisodes    bool
-	Alias, PublicURL string
-	Dirs             map[string]string
-	Roots            []string
-	Rules            []Mapping
-	Movie, TV        string
-	Minutes          int
-	Policies         map[string]Policy
+	VideoFormats, SubtitleFormats string
+	ServerID                      string   `json:",omitempty"`
+	LibraryIDs                    []string `json:",omitempty"`
+	IndexEpisodes                 bool
+	CacheEpisodes                 bool
+	Alias, PublicURL              string
+	Dirs                          map[string]string
+	Roots                         []string
+	Rules                         []Mapping
+	Movie, TV                     string
+	Minutes                       int
+	Policies                      map[string]Policy
 }
 
 func (Profile) DirectoryPrompt() string { return "接收时再选" }
@@ -57,6 +61,12 @@ func (c *Config) loadProfile() error {
 	} else if !os.IsNotExist(e) {
 		return e
 	}
+	if v.VideoFormats == "" {
+		v.VideoFormats = defaultVideoFormats
+	}
+	if v.SubtitleFormats == "" {
+		v.SubtitleFormats = defaultSubtitleFormats
+	}
 	c.activePolicies(&v)
 	if err := c.checkProfile(v); err != nil {
 		return err
@@ -67,6 +77,16 @@ func (c *Config) loadProfile() error {
 	return nil
 }
 func (c *Config) checkProfile(p Profile) error {
+	for _, formats := range []string{p.Videos(), p.Subtitles()} {
+		if normalized, err := normalizeFormats(formats); err != nil || normalized != formats {
+			return errors.New("扩展名配置无效，请检查文件目录设置")
+		}
+	}
+	for _, ext := range strings.Fields(p.Subtitles()) {
+		if allows(p.Videos()+" "+defaultVideoFormats+" iso rm rmvb wmv flv mpg mpeg", "x."+ext) {
+			return errors.New("视频扩展名不能用于字幕分享")
+		}
+	}
 	if !slug.MatchString(p.Alias) {
 		return errors.New("主机名限 1–40 个英文字母、数字、短横线或下划线")
 	}
@@ -105,7 +125,15 @@ func (c *Config) checkProfile(p Profile) error {
 		seen[r.From] = true
 	}
 	for _, policy := range p.Policies {
+		for _, id := range policy.CatalogLibraries {
+			if !slices.Contains(p.LibraryIDs, id) {
+				return errors.New("可见范围只能选择本机已选库")
+			}
+		}
 		for _, id := range policy.FileLibraries {
+			if !policy.Visible(id) {
+				return errors.New("请先取消不可见媒体库的文件授权")
+			}
 			if !hostObjectID.MatchString(id) || id == "0" || !slices.Contains(p.LibraryIDs, id) {
 				return errors.New("只能授权已选的媒体库，请刷新好友页")
 			}
@@ -233,9 +261,23 @@ func (n *node) profileSave(r *http.Request) error {
 			return err
 		}
 		v.IndexEpisodes = f.Has("indexEpisodes")
+		v.CacheEpisodes = f.Has("cacheEpisodes")
+		if !v.CacheEpisodes {
+			n.memo.invalidate("")
+		}
 		v.Minutes = -1
 		fmt.Sscan(f.Get("minutes"), &v.Minutes)
 	} else if f.Get("section") == "storage" {
+		if f.Has("videoFormats") || f.Has("subtitleFormats") {
+			var err error
+			if v.VideoFormats, err = normalizeFormats(f.Get("videoFormats")); err != nil {
+				return err
+			}
+			if v.SubtitleFormats, err = normalizeFormats(f.Get("subtitleFormats")); err != nil {
+				return err
+			}
+
+		}
 		v.Roots = nil
 		v.Rules = nil
 		v.Dirs = map[string]string{}
@@ -279,9 +321,16 @@ func (n *node) profileSave(r *http.Request) error {
 	} else {
 		return invalid
 	}
-	changedMode := v.IndexEpisodes != n.cfg.prefs.IndexEpisodes
+	formatsChanged := v.VideoFormats != n.cfg.prefs.VideoFormats
+	changedMode := v.IndexEpisodes != n.cfg.prefs.IndexEpisodes || formatsChanged
 	if e := n.cfg.saveProfile(v); e != nil {
 		return e
+	}
+	if formatsChanged {
+		for name := range n.peers {
+			_ = n.catalog.drop(name)
+		}
+		clear(n.peers)
 	}
 	if changedMode && n.cfg.catalogReady() {
 		n.resetCatalog()

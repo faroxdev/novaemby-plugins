@@ -19,6 +19,11 @@ type Title struct {
 }
 type Book map[string]Title
 type Library struct {
+	STRM                         bool `json:",omitempty"`
+	streams                      streamIndex
+	streamVersion                string
+	parts                        catalogParts
+	partVersion                  string
 	Posters                      bool `json:",omitempty"`
 	Updating                     bool `json:",omitempty"`
 	etag                         string
@@ -80,6 +85,12 @@ func (l *Library) addDir(id, dir string) {
 }
 func scanNova(ctx context.Context, stage *fileStage, browse, episodeBrowse catalogBrowse, includeEpisodes bool, report scanReport, publishTitles func(Library)) (Library, error) {
 	l := Library{Titles: Book{}, paths: map[string][]string{}, itemIDs: map[string]string{}, fileDirs: map[string][]mediaDir{}}
+	if stage != nil && stage.profile != nil {
+		l.streams = streamIndex{}
+	}
+	if stage != nil && stage.scoped {
+		l.parts = catalogParts{}
+	}
 	type seriesKey struct{ library, item string }
 	series := map[seriesKey]string{}
 	for _, kind := range []string{"Movie", "Series"} {
@@ -103,9 +114,12 @@ func scanNova(ctx context.Context, stage *fileStage, browse, episodeBrowse catal
 					series[seriesKey{x.LibraryID, k}] = id
 				}
 				l.addDir(id, x.Path)
+				l.parts.add(x, l.Titles[id], x.Path, 0)
 			} else {
 				stage.add(&l, id, x)
-				l.addDir(id, path.Dir(strings.ReplaceAll(x.Path, "\\", "/")))
+				dir := path.Dir(strings.ReplaceAll(x.Path, "\\", "/"))
+				l.addDir(id, dir)
+				l.parts.add(x, l.Titles[id], dir, 0)
 			}
 		})
 		if err != nil {
@@ -127,6 +141,8 @@ func scanNova(ctx context.Context, stage *fileStage, browse, episodeBrowse catal
 		// Keep the per-episode path updates private until that scan also completes.
 		if publishTitles != nil {
 			early := l
+			early.parts = nil
+			early.streams = nil
 			early.Updated = time.Now()
 			early.Updating = true
 			early.paths = maps.Clone(l.paths)
@@ -158,7 +174,9 @@ func scanNova(ctx context.Context, stage *fileStage, browse, episodeBrowse catal
 				return
 			}
 			episodes[id] = append(episodes[id], s*1000+a)
-			l.addDir(id, path.Dir(strings.ReplaceAll(x.Path, "\\", "/")))
+			dir := path.Dir(strings.ReplaceAll(x.Path, "\\", "/"))
+			l.addDir(id, dir)
+			l.parts.add(x, l.Titles[id], dir, s*1000+a)
 		})
 		if ctx.Err() != nil && publishTitles == nil {
 			return Library{}, ctx.Err()
@@ -175,15 +193,33 @@ func scanNova(ctx context.Context, stage *fileStage, browse, episodeBrowse catal
 			l.versionCatalog()
 		} else {
 			// Never publish a partial inventory of a show's files.
+			for _, items := range l.streams {
+				for id := range items {
+					if strings.HasPrefix(id, "tv/") {
+						delete(items, id)
+					}
+				}
+			}
 			for id := range l.fileDirs {
 				if strings.HasPrefix(id, "tv/") {
 					delete(l.fileDirs, id)
+				}
+			}
+			for _, items := range l.parts {
+				for _, part := range items {
+					part.Episodes = nil
 				}
 			}
 			l.episodeError = e.Error()
 			// Ignore even the episode batches already flushed to disk.
 			l.moviesOnly = true
 		}
+	}
+	if l.streams != nil {
+		l.streamVersion = fingerprint(l.streams)
+	}
+	if l.parts != nil {
+		l.partVersion = fingerprint(l.parts)
 	}
 	l.Updated = time.Now()
 	return l, nil

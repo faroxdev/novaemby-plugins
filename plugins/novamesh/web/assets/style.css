@@ -545,3 +545,7 @@ dialog{width:min(92vw,600px);color:var(--ink);background:var(--panel);border:1px
  #board #batch-tools:not([hidden]){padding-inline:12px}
  #board #batch-submit{padding-inline:8px;font-size:13px}
 }
+
+.catalog-scope select{max-width:300px;margin:8px 0}
+.catalog-scope:has(option[value="all"]:checked) .limited-libraries{display:none}
+.file-grants label:has(input:disabled){opacity:.5}

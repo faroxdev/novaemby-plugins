@@ -64,6 +64,7 @@ func render(w http.ResponseWriter, name string, model any) {
 const meshPath = "/novamesh"
 
 type node struct {
+	memo            episodeMemo
 	hostCatalog     nativeCatalog
 	life            context.Context
 	stop            context.CancelFunc
@@ -138,9 +139,11 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	n.refreshCancel = cancel
 	n.progress = scanProgress{ID: key()[:16], Stage: "连接片库"}
-	browse, episodeBrowse := n.catalogReaders()
+	browse, episodeBrowse := n.catalogReaders(progress != nil)
 	version := n.novaVersion
 	includeEpisodes := n.cfg.prefs.IndexEpisodes
+	profile := n.cfg.prefs
+	scoped := len(n.cfg.prefs.LibraryIDs) > 1
 	return func() error {
 		defer func() {
 			cancel()
@@ -160,7 +163,7 @@ func (n *node) prepareRefreshLocked(parent context.Context, progress func(float6
 		if browse == nil {
 			e = errors.New("请先在「设置 → 媒体库」选择参与比对的库")
 		} else {
-			stage := &fileStage{db: n.catalog.db}
+			stage := &fileStage{db: n.catalog.db, scoped: scoped, profile: &profile}
 			defer stage.close()
 			own, e = scanNova(ctx, stage, browse, episodeBrowse, includeEpisodes, func(kind string, done, total int) {
 				n.mu.Lock()
@@ -256,6 +259,7 @@ func (n *node) fetchPeer(ctx context.Context, name string, p *Peer) {
 	defer n.peerFetch.Unlock()
 	n.mu.RLock()
 	old := n.peers[name]
+	formats := n.cfg.prefs.VideoFormats
 	active := n.cfg.Peers[name] == p
 	n.mu.RUnlock()
 	if !active {
@@ -265,13 +269,20 @@ func (n *node) fetchPeer(ctx context.Context, name string, p *Peer) {
 	if !stale(old) {
 		b.etag = old.etag
 	}
-	err := remote(ctx, p, "/v1/catalog", &b)
+	route := "/v1/catalog"
+	if formats != "" {
+		route += "?strm=" + strings.ReplaceAll(formats, " ", ",")
+	}
+	err := remote(ctx, p, route, &b)
+	if err == nil && formats != "" && !b.STRM {
+		err = peerLegacy
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	if errors.Is(err, errUnchanged) {
 		n.mu.Lock()
-		if n.cfg.Peers[name] == p {
+		if n.cfg.Peers[name] == p && formats == n.cfg.prefs.VideoFormats && n.peers[name].etag == old.etag {
 			// A 304 may confirm a more recent successful scan of exactly the
 			// same content. Preserve the source time, never use our poll time.
 			if b.Updated.After(old.Updated) && !stale(b) {
@@ -290,7 +301,7 @@ func (n *node) fetchPeer(ctx context.Context, name string, p *Peer) {
 		n.mu.Unlock()
 		return
 	}
-	if err == nil && (stale(b) || len(b.Titles) == 0 || len(b.Titles) > 200000) {
+	if err == nil && (stale(b) || !b.STRM && len(b.Titles) == 0 || len(b.Titles) > 200000) {
 		err = invalid
 	}
 	for id, eps := range b.Episodes {
@@ -306,12 +317,17 @@ func (n *node) fetchPeer(ctx context.Context, name string, p *Peer) {
 		}
 	}
 	n.mu.Lock()
-	if n.cfg.Peers[name] != p {
+	if n.cfg.Peers[name] != p || formats != n.cfg.prefs.VideoFormats {
 		n.mu.Unlock()
 		return
 	}
 	if err != nil {
-		if errors.Is(err, peerUnconfigured) || errors.Is(err, peerNotReady) {
+		if errors.Is(err, peerHidden) || errors.Is(err, peerLegacy) {
+			delete(n.peers, name)
+			delete(n.matches, name)
+			_ = n.catalog.drop(name)
+			n.status[name] = err.Error()
+		} else if errors.Is(err, peerUnconfigured) || errors.Is(err, peerNotReady) {
 			n.status[name] = err.Error()
 		} else {
 			n.status[name] = "连接失败或清单为空"
@@ -326,6 +342,8 @@ func (n *node) fetchPeer(ctx context.Context, name string, p *Peer) {
 	n.mu.Unlock()
 }
 
+var peerLegacy = errors.New("好友还未提供 STRM 校验结果，请双方升级并刷新清单")
+var peerHidden = errors.New("好友当前没有向你开放片单")
 var peerUnconfigured = errors.New("已连接，请好友先选择要共享的媒体库")
 var peerNotReady = errors.New("已连接，请好友在「补库」页刷新片单后再同步")
 
@@ -363,8 +381,10 @@ func remote(ctx context.Context, p *Peer, route string, out any) error {
 			return &manifestError{code: res.StatusCode, after: retryDelay(res.Header.Get("Retry-After"))}
 		}
 	}
-	if route == "/v1/catalog" && res.StatusCode == http.StatusServiceUnavailable {
+	if isCatalog && res.StatusCode == http.StatusServiceUnavailable {
 		switch res.Header.Get("NovaMesh-Catalog") {
+		case "restricted":
+			return peerHidden
 		case "unconfigured":
 			return peerUnconfigured
 		case "unavailable":
@@ -509,7 +529,7 @@ func (n *node) page(r *http.Request) Page {
 				continue
 			}
 			peer, ok := n.peers[name]
-			if !ok || len(peer.Titles) == 0 {
+			if !ok || len(peer.Titles) == 0 && !peer.STRM {
 				continue
 			}
 			if !v.Syncing && stale(peer) && n.status[name] == "" {

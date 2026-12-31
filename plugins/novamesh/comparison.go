@@ -54,7 +54,7 @@ func (n *node) pollPeers(waitingOnly bool) {
 	todo := map[string]*Peer{}
 	for name, p := range n.cfg.Peers {
 		b := n.peers[name]
-		if p.URL != "" && (b.Updating || len(b.Titles) == 0 || !waitingOnly) {
+		if p.URL != "" && (b.Updating || len(b.Titles) == 0 && !b.STRM || !waitingOnly) {
 			todo[name] = p
 		}
 	}
@@ -153,7 +153,7 @@ func (n *node) syncView() SyncView {
 		}
 		if b.Updating {
 			v.Waiting = append(v.Waiting, name+" 正在更新片单或文件索引")
-		} else if len(b.Titles) == 0 {
+		} else if len(b.Titles) == 0 && !b.STRM {
 			label := name + " 正在同步片单"
 			if n.status[name] == peerUnconfigured.Error() {
 				label = name + " 尚未配置片库"

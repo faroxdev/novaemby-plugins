@@ -341,7 +341,20 @@ async function loadLibraries() {
   options.hidden = false;
 }
 let grantLabels;
+function alignGrants(form) {
+  if (!form.elements.visibility) return;
+  const limited = form.elements.visibility.value === "selected";
+  const visible = new Set([...form.querySelectorAll('[name=catalogLibrary]:checked')].map(el => el.value));
+  for (const input of form.querySelectorAll('[name=fileLibrary]')) {
+    input.disabled = limited && !visible.has(input.value);
+    if (input.disabled) input.checked = false;
+  }
+}
+document.addEventListener("change", ({target}) => {
+  if (target.matches("form.policy [name=visibility],form.policy [name=catalogLibrary]")) alignGrants(target.form);
+});
 async function labelGrants() {
+  document.querySelectorAll("form.policy").forEach(alignGrants);
   const labels = document.querySelectorAll("[data-library-id]");
   if (!labels.length) return;
   try {
@@ -364,9 +377,14 @@ document.addEventListener("htmx:afterSwap", ({target}) => {
 document.addEventListener("htmx:confirm", event => {
   const form = event.detail.elt;
   if (!form.matches("form.policy")) return;
+  const scope = form.elements.visibility;
   const added = field => [...form.querySelectorAll("[name=" + field + "]:checked")].filter(input => !input.defaultChecked)
     .map(input => input.parentElement.textContent.trim()).join("、");
   const changes = [];
+  if (scope?.options[1].defaultSelected) {
+    if (scope.value === "all") changes.push("开放全部已选库及以后加入的库，并恢复旧版单部文件授权。");
+    else if (added("catalogLibrary")) changes.push("新增可见片单 · " + added("catalogLibrary"));
+  }
   const extended = form.elements.extendedVerification;
   if (extended?.checked && !extended.defaultChecked) changes.push("将此好友现有及今后的大文件校验额度从每个文件 1 MiB 提高到 4 MiB。对方可以保存这些真实文件片段。");
   const files = added("fileLibrary");

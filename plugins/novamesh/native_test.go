@@ -24,6 +24,7 @@ import (
 type testCatalog struct {
 	calls, details int
 	movie          string
+	streamDir      string
 	bad            string
 	match          string
 	query          sdk.ExternalMatchQuery
@@ -60,6 +61,9 @@ func (h *testCatalog) ListMediaCatalog(ctx context.Context, req sdk.CatalogListR
 	}
 	if kind == "Episode" {
 		item.ID = "12"
+	}
+	if h.streamDir != "" && kind == "Movie" {
+		item.Path = filepath.Join(h.streamDir, "movie.strm")
 	}
 	if h.bad == "scope" {
 		item.LibraryID = "unknown"

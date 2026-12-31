@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -77,6 +78,7 @@ func (n *node) readManifest(ctx context.Context, name string, peer *Peer, id str
 		}
 		n.mu.RLock()
 		same := n.cfg.Peers[name] == peer && n.peers[name].Offers[id]
+		formats := n.cfg.prefs.VideoFormats
 		n.mu.RUnlock()
 		if !same {
 			return nil, errors.New("好友或授权已变更")
@@ -91,7 +93,11 @@ func (n *node) readManifest(ctx context.Context, name string, peer *Peer, id str
 				return nil, errQueuePaused
 			}
 		}
-		err := remote(ctx, peer, "/v1/manifest?id="+id, &files)
+		route := "/v1/manifest?id=" + id
+		if formats != "" {
+			route += "&strm=" + strings.ReplaceAll(formats, " ", ",")
+		}
+		err := remote(ctx, peer, route, &files)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

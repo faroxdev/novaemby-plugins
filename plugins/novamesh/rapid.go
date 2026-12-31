@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"connectrpc.com/connect"
 
@@ -25,14 +26,32 @@ type Video struct {
 var videoExt = regexp.MustCompile(`(?i)\.(mkv|mp4|ts|m4v|avi|mov|m2ts|tp|webm)$`)
 var hashRE = regexp.MustCompile(`^[A-F0-9]{40}$`)
 
-func validate(files []Video) error {
+// Use a stable key for strings.EqualFold, including non-ASCII filenames.
+func foldedName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' {
+			return r - 'a' + 'A'
+		}
+		if r < 128 {
+			return r
+		}
+		best := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			best = min(best, next)
+		}
+		return best
+	}, name)
+}
+
+func validate(files []Video) error { return validateFormats(files, defaultVideoFormats) }
+func validateFormats(files []Video, formats string) error {
 	if len(files) == 0 || len(files) > 500 {
 		return errors.New("每批需有 1–500 个视频")
 	}
 	seen := map[string]bool{}
 	for _, f := range files {
-		lower := strings.ToLower(f.Name)
-		if len(f.Name) > 255 || !videoExt.MatchString(f.Name) || strings.ContainsAny(f.Name, "/\\:\x00\r\n") || strings.HasPrefix(f.Name, ".") || strings.TrimSpace(f.Name) != f.Name || !hashRE.MatchString(f.SHA1) || f.Size <= 0 || f.Size > 1<<48 || seen[lower] {
+		lower := foldedName(f.Name)
+		if !validMediaName(f.Name) || !allows(formats, f.Name) || !hashRE.MatchString(f.SHA1) || f.Size <= 0 || f.Size > 1<<48 || seen[lower] {
 			return errors.New("文件名重复、文件信息不完整或缺少 SHA1")
 		}
 		seen[lower] = true
@@ -90,28 +109,70 @@ func listError(err error) error {
 	}
 }
 func (d cd) List(ctx context.Context, dir string) ([]*pb.Entry, error) {
+	var all []*pb.Entry
+	err := d.walk(ctx, dir, func(x *pb.Entry) bool { all = append(all, x); return false })
+	if err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+func (d cd) walk(ctx context.Context, dir string, visit func(*pb.Entry) bool) error {
 	if !browseDir(dir) {
-		return nil, errors.New("目录不合法")
+		return errors.New("目录不合法")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	c, r := rpc[pb.ListDir, pb.Items](d, "GetSubFiles", &pb.ListDir{Path: dir, Refresh: true})
 	s, e := c.CallServerStream(ctx, r)
 	if e != nil {
-		return nil, listError(e)
+		return listError(e)
 	}
 	defer s.Close()
-	var all []*pb.Entry
+	count := 0
 	for s.Receive() {
-		all = append(all, s.Msg().Entries...)
-		if len(all) > 50000 {
-			return nil, errors.New("目录过大")
+		for _, entry := range s.Msg().Entries {
+			count++
+			if count > 50000 {
+				return errors.New("目录过大")
+			}
+			if entry != nil && visit(entry) {
+				return nil
+			}
 		}
 	}
 	if s.Err() != nil {
-		return nil, listError(s.Err())
+		return listError(s.Err())
 	}
-	return all, nil
+	return nil
+}
+
+// The read-back must be fresh. Stop streaming once the exact target is
+// verified rather than retaining and decoding every later page.
+func checkTarget(ctx context.Context, d Drive, dir, target string, f Video) error {
+	found := false
+	match := func(x *pb.Entry) bool {
+		found = x != nil && !x.Directory && !x.Forbidden && x.Name == target && (x.Full == "" || x.Full == path.Join(dir, target)) && x.Size == f.Size && strings.EqualFold(x.Hashes[2], f.SHA1)
+		return found
+	}
+	if stream, ok := d.(cd); ok {
+		if err := stream.walk(ctx, dir, match); err != nil {
+			return err
+		}
+	} else {
+		after, err := d.List(ctx, dir)
+		if err != nil {
+			return err
+		}
+		for _, x := range after {
+			if match(x) {
+				break
+			}
+		}
+	}
+	if !found {
+		return errors.New("目标文件大小或 SHA1 未核实，请核对这部作品")
+	}
+	return nil
 }
 func manifest(ctx context.Context, d DirectoryReader, dirs []string) ([]Video, error) {
 	return locateVideos(ctx, d, dirs, nil)
@@ -123,7 +184,7 @@ func locateVideos(ctx context.Context, d DirectoryReader, dirs []string, locatio
 		if e != nil {
 			return nil, e
 		}
-		part, e := videosInDir(dir, entries)
+		part, e := videosInDirFormats(dir, entries, formatsFrom(ctx))
 		if e != nil {
 			return nil, e
 		}
@@ -134,12 +195,15 @@ func locateVideos(ctx context.Context, d DirectoryReader, dirs []string, locatio
 			}
 		}
 	}
-	return files, validate(files)
+	return files, validateFormats(files, formatsFrom(ctx))
 }
 func videosInDir(dir string, entries []*pb.Entry) ([]Video, error) {
+	return videosInDirFormats(dir, entries, defaultVideoFormats)
+}
+func videosInDirFormats(dir string, entries []*pb.Entry, formats string) ([]Video, error) {
 	var files []Video
 	for _, x := range entries {
-		if x.Directory || !videoExt.MatchString(x.Name) {
+		if x == nil || x.Directory || !allows(formats, x.Name) {
 			continue
 		}
 		if x.Forbidden || x.FileType != 1 || x.Full != "" && x.Full != path.Join(dir, x.Name) {
@@ -150,7 +214,7 @@ func videosInDir(dir string, entries []*pb.Entry) ([]Video, error) {
 	if len(files) == 0 {
 		return nil, errors.New("请授权具体电影或季目录")
 	}
-	return files, validate(files)
+	return files, validateFormats(files, formats)
 }
 
 func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (err error) {
@@ -158,14 +222,14 @@ func (d cd) One(ctx context.Context, dest string, f Video, fetch pieceFetcher) (
 	defer cancel()
 	start, e := unary[pb.Start, pb.ID](ctx, d, "StartRemoteUpload", &pb.Start{Path: dest, Size: uint64(f.Size), Hashes: map[uint32]string{2: f.SHA1}})
 	if e != nil || start.Id == "" {
-		return errors.New("未确认 CD2 任务，停止并检查任务列表")
+		return fmt.Errorf("未确认 CD2 任务，停止并检查任务列表 · %w", errCancelUnknown)
 	}
 	id := start.Id
 	defer func() {
 		if err != nil {
 			_, e := unary[pb.Cancel, pb.Empty](context.Background(), d, "RemoteUploadControl", &pb.Cancel{Id: id, Cancel: &pb.Empty{}})
 			if e != nil {
-				err = fmt.Errorf("%w；取消未确认，请检查 CD2", err)
+				err = fmt.Errorf("%w；%w", err, errCancelUnknown)
 			}
 		}
 	}()
@@ -250,24 +314,43 @@ func receive(ctx context.Context, d Drive, dest string, files []Video) (int, err
 	return receiveChecked(ctx, d, dest, "", files, nil, func(int, string) error { return nil })
 }
 
+var errCancelUnknown = errors.New("取消未确认，请检查 CD2")
+
+// Distinguish a file failure from a failed queue checkpoint or cancellation.
+type fileFailure struct{ error }
+
+func (e fileFailure) Unwrap() error { return e.error }
+
 var errTargetExists = errors.New("目标有同名文件，这部作品未提交")
 
 func receiveChecked(ctx context.Context, d Drive, dest, id string, files []Video, fetch pieceFetcher, progress func(int, string) error) (int, error) {
 	if !browseDir(dest) {
 		return 0, errors.New("目录未配置")
 	}
-	if e := validate(files); e != nil {
+	if e := validateFormats(files, formatsFrom(ctx)); e != nil {
 		return 0, e
 	}
 	a, e := d.List(ctx, dest)
 	if e != nil {
 		return 0, e
 	}
+	targets, originals := map[string]bool{}, map[string]string{}
+	for _, f := range files {
+		name := foldedName(targetName(id, f.Name))
+		if name == "" || targets[name] {
+			return 0, errUncertain
+		}
+		targets[name] = true
+		originals[foldedName(f.Name)] = f.SHA1
+	}
 	for _, x := range a {
-		for _, f := range files {
-			if strings.EqualFold(x.Name, targetName(id, f.Name)) || (strings.EqualFold(x.Name, f.Name) && (x.Hashes[2] == "" || strings.EqualFold(x.Hashes[2], f.SHA1))) {
-				return 0, errTargetExists
-			}
+		if x == nil {
+			continue
+		}
+		name := foldedName(x.Name)
+		hash, ok := originals[name]
+		if targets[name] || ok && (x.Hashes[2] == "" || strings.EqualFold(x.Hashes[2], hash)) {
+			return 0, errTargetExists
 		}
 	}
 	for i, f := range files {
@@ -278,24 +361,13 @@ func receiveChecked(ctx context.Context, d Drive, dest, id string, files []Video
 			return i, err
 		}
 		if err := d.One(ctx, path.Join(dest, targetName(id, f.Name)), f, fetch); err != nil {
-			return i, err
+			return i, fileFailure{err}
 		}
 		if err := progress(i, "核验中"); err != nil {
 			return i, err
 		}
-		after, err := d.List(ctx, dest)
-		if err != nil {
+		if err := checkTarget(ctx, d, dest, targetName(id, f.Name), f); err != nil {
 			return i, err
-		}
-		ok := false
-		for _, x := range after {
-			if !x.Directory && x.Name == targetName(id, f.Name) && x.Size == f.Size && strings.EqualFold(x.Hashes[2], f.SHA1) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return i, errors.New("目标文件大小或 SHA1 未核实，已停止后续任务")
 		}
 		if err := progress(i, "已核验"); err != nil {
 			return i, err

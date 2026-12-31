@@ -19,7 +19,7 @@ func (c *Config) catalogReady() bool {
 	return c.hostID != "" && c.prefs.ServerID == c.hostID && len(c.prefs.LibraryIDs) > 0
 }
 
-func (n *node) catalogReaders() (catalogBrowse, catalogBrowse) {
+func (n *node) catalogReaders(scheduled bool) (catalogBrowse, catalogBrowse) {
 	if !n.cfg.catalogReady() || n.hostCatalog == nil {
 		return nil, nil
 	}
@@ -33,6 +33,13 @@ func (n *node) catalogReaders() (catalogBrowse, catalogBrowse) {
 	}
 	titles := n.hostCatalog.reader(n.cfg.prefs.LibraryIDs, fileIDs)
 	if n.cfg.prefs.IndexEpisodes {
+		if host, ok := n.hostCatalog.(sdkCatalog); ok && n.cfg.prefs.CacheEpisodes && len(fileIDs) == 0 {
+			reuse := scheduled && !n.missed.Load() && n.own.episodeError == "" && !stale(n.own)
+			return titles, host.readerWithMemo(n.cfg.prefs.LibraryIDs, nil, episodePass{&n.memo, reuse})
+		}
+		if len(fileIDs) > 0 {
+			n.memo.invalidate("")
+		}
 		return titles, titles
 	}
 	// File sharing needs the series association, even without episode comparison.
@@ -88,7 +95,7 @@ func (n *node) selectLibraries(f url.Values) error {
 	v.Policies = map[string]Policy{}
 	for name, peer := range c.Peers {
 		old := c.policy(name)
-		v.Policies[policyID(name, peer)] = Policy{Movie: old.Movie, TV: old.TV}
+		v.Policies[policyID(name, peer)] = Policy{Movie: old.Movie, TV: old.TV, Restricted: old.Restricted, CatalogLibraries: slices.DeleteFunc(slices.Clone(old.CatalogLibraries), func(id string) bool { return !slices.Contains(ids, id) })}
 	}
 	if err := c.saveProfile(v); err != nil {
 		return err
@@ -99,6 +106,7 @@ func (n *node) selectLibraries(f url.Values) error {
 
 // Called with n.mu held after changing the selected libraries or indexing mode.
 func (n *node) resetCatalog() {
+	n.memo.invalidate("")
 	n.novaVersion++
 	if n.refreshCancel != nil {
 		n.refreshCancel()

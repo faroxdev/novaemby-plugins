@@ -67,6 +67,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	own, d := n.own, n.source
 	pol := n.cfg.policy(name)
 	access := n.cfg.access(pol)
+	selected := n.cfg.prefs.LibraryIDs
 	version := n.receiverVersion
 	indexing := n.refreshCancel != nil && n.progress.Stage != "同步好友" && len(access.libraries) > 0
 	bad := n.status[n.cfg.Name] != ""
@@ -85,15 +86,25 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", 503)
 		return
 	}
+	if pol.Restricted && len(pol.CatalogLibraries) == 0 {
+		w.Header().Set("NovaMesh-Catalog", "restricted")
+		http.Error(w, "unavailable", 503)
+		return
+	}
 	if r.URL.Path == "/v1/poster" {
 		id := r.URL.Query().Get("id")
 		if !pol.Posters || !validID.MatchString(id) || own.Titles[id].ID != id {
 			http.NotFound(w, r)
 			return
 		}
+		own = pol.project(own, selected, id)
+		if own.Titles[id].ID != id {
+			http.NotFound(w, r)
+			return
+		}
 		b := n.catalogPoster(r.Context(), own, id)
 		n.mu.RLock()
-		valid := peer == n.cfg.Peers[name] && n.cfg.policy(name).Posters && n.cfg.catalogReady() && n.own.Updated == own.Updated
+		valid := peer == n.cfg.Peers[name] && n.cfg.policy(name).Posters && n.cfg.policy(name).Revision == pol.Revision && n.cfg.catalogReady() && n.own.Updated == own.Updated
 		n.mu.RUnlock()
 		if !valid {
 			b = nil
@@ -106,6 +117,25 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if r.URL.Path == "/v1/catalog" {
+		own = pol.project(own, selected, "")
+		if len(own.Titles) == 0 {
+			w.Header().Set("NovaMesh-Catalog", "restricted")
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		if r.URL.Query().Has("strm") {
+			formats, err := normalizeFormats(r.URL.Query().Get("strm"))
+			if err != nil {
+				http.Error(w, "invalid", 400)
+				return
+			}
+			if own.streams == nil && !own.Updating {
+				w.Header().Set("NovaMesh-Catalog", "unavailable")
+				http.Error(w, "unavailable", 503)
+				return
+			}
+			own = own.streamView(formats, pol, access)
+		}
 		if own.titleVersion == "" {
 			own.versionCatalog()
 		}
@@ -117,9 +147,11 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		// catalog. Invalidate old ETags on both edges of that pass.
 		own.Updating = own.Updating || indexing
 		own.Posters = pol.Posters
-		own.Offers = map[string]bool{}
+		if !own.STRM || d == nil {
+			own.Offers = map[string]bool{}
+		}
 		own.Quality = map[string]string{}
-		if d != nil && len(access.libraries) > 0 {
+		if !own.STRM && d != nil && len(access.libraries) > 0 {
 			for id, dirs := range own.fileDirs {
 				if own.Titles[id].ID == id && access.offers(dirs) {
 					own.Offers[id] = true
@@ -127,14 +159,22 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for id, s := range pol.Shares {
-			if _, has := own.Titles[id]; has && d != nil {
+			if _, has := own.Titles[id]; has && d != nil && !pol.Restricted {
 				own.Offers[id] = true
 				if s.Quality != "" {
 					own.Quality[id] = s.Quality
 				}
 			}
 		}
-		tag := `"` + fingerprint([]any{own.Posters, own.titleVersion, episodes, own.Updating, pol.Episodes, own.Offers, own.Quality}) + `"`
+		tag := `"` + fingerprint([]any{own.STRM, own.Posters, own.titleVersion, episodes, own.Updating, pol.Episodes, own.Offers, own.Quality}) + `"`
+		n.mu.RLock()
+		current := n.cfg.policy(name)
+		valid := peer == n.cfg.Peers[name] && current.Revision == pol.Revision && version == n.receiverVersion && n.own.Updated == own.Updated && n.cfg.catalogReady() && access.profile.Videos() == n.cfg.prefs.Videos() && slices.Equal(access.libraries, n.cfg.activeFileLibraries(current))
+		n.mu.RUnlock()
+		if !valid {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("NovaMesh-Updated", own.Updated.UTC().Format(time.RFC3339Nano))
 		w.Header().Set("ETag", tag)
 		if r.Header.Get("If-None-Match") == tag {
@@ -153,7 +193,7 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	if verifying {
 		if r.Method != http.MethodPost || r.URL.RawQuery != "" || strict(http.MaxBytesReader(w, r.Body, 4096), &req) != nil ||
-			!validID.MatchString(req.ID) || validate([]Video{req.File}) != nil || !req.allowed() {
+			!validID.MatchString(req.ID) || validateFormats([]Video{req.File}, access.profile.Videos()) != nil || !req.allowed() {
 			http.Error(w, "invalid verification", http.StatusBadRequest)
 			return
 		}
@@ -162,7 +202,11 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		locations = make(map[Video]string)
 	}
 	share, manual := pol.Shares[id]
-	if _, exists := own.Titles[id]; !exists || d == nil || !manual && !access.offers(own.fileDirs[id]) {
+	if pol.Restricted {
+		manual = false
+		share = Share{}
+	}
+	if !pol.visibleTitle(own, id, selected) || d == nil || !manual && !access.offers(own.fileDirs[id]) {
 		http.NotFound(w, r)
 		return
 	}
@@ -182,10 +226,10 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 	var files []Video
 	var err error
 	if manual {
-		files, err = locateVideos(r.Context(), d, share.Dirs, locations)
+		files, err = locateVideos(context.WithValue(r.Context(), videoFormatsKey{}, access.profile.Videos()), d, share.Dirs, locations)
 	} else {
 		var paths []mediaFile
-		paths, err = n.catalog.titleFiles(r.Context(), own.Updated, id, access)
+		paths, err = n.catalog.readTitleFiles(r.Context(), own.Updated, id, access, r.URL.Query().Has("strm"))
 		if err == nil {
 			files, err = access.locate(r.Context(), d, paths, locations)
 		}
@@ -202,7 +246,13 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		n.mu.RLock()
 		defer n.mu.RUnlock()
 		now := n.cfg.policy(name)
+		if access.profile.Videos() != n.cfg.prefs.Videos() {
+			return false
+		}
 		current, ok := now.Shares[id]
+		if now.Restricted {
+			ok = false
+		}
 		if peer != n.cfg.Peers[name] || version != n.receiverVersion || n.own.Updated != own.Updated ||
 			!n.cfg.catalogReady() || stale(n.own) || n.status[n.cfg.Name] != "" || ok != manual || now.Revision != pol.Revision {
 			return false
@@ -244,6 +294,19 @@ func (n *node) public(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(data)
 		return
+	}
+	if r.URL.Query().Has("strm") {
+		formats, err := normalizeFormats(r.URL.Query().Get("strm"))
+		if err != nil {
+			http.Error(w, "invalid", 400)
+			return
+		}
+		names := own.streamNames(id, pol, access, manual)
+		files = slices.DeleteFunc(files, func(f Video) bool { return !allows(formats, f.Name) || !names[fingerprint(f.Name)] })
+		if len(files) == 0 {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	json.NewEncoder(w).Encode(files)
 }
@@ -302,6 +365,10 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		return
 	}
+	if pol.Restricted {
+		result(w, "限定片单范围时仅可按媒体库授权文件")
+		return
+	}
 	title, ok := l.Titles[id]
 	if !ok || bad || stale(l) {
 		result(w, "请先刷新片单")
@@ -337,7 +404,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	files, e := manifest(ctx, d, v.Dirs)
+	files, e := manifest(context.WithValue(ctx, videoFormatsKey{}, prof.Videos()), d, v.Dirs)
 	if e != nil {
 		result(w, e.Error())
 		return
@@ -356,7 +423,7 @@ func (n *node) share(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	updated := n.cfg.policy(name)
-	if n.cfg.Peers[name] != p || version != n.receiverVersion || l.Updated != n.own.Updated || updated.Revision != pol.Revision || fingerprint(updated.Shares[id]) != fingerprint(pol.Shares[id]) {
+	if n.cfg.Peers[name] != p || version != n.receiverVersion || l.Updated != n.own.Updated || updated.Restricted || updated.Revision != pol.Revision || fingerprint(updated.Shares[id]) != fingerprint(pol.Shares[id]) {
 		result(w, "授权条件已变化，请重新核对")
 		return
 	}

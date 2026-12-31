@@ -35,14 +35,17 @@ func (l *Library) rememberDir(id, library, file string) {
 // A cancelled scan and its replacement can briefly overlap, so each has its
 // own staging ID. Only writeSource promotes staged rows into a snapshot.
 type fileStage struct {
-	db   *sql.DB
-	id   string
-	args []any
-	sum  hash.Hash
-	err  error
+	profile *Profile
+	scoped  bool
+	db      *sql.DB
+	id      string
+	args    []any
+	sum     hash.Hash
+	err     error
 }
 
 func (s *fileStage) add(l *Library, id string, item catalogItem) {
+	s.indexStream(l, id, item)
 	if !item.IndexFiles || item.LibraryID == "" || s.err != nil {
 		return
 	}
@@ -105,6 +108,9 @@ func (s *fileStage) close() {
 // Validate the snapshot as part of the lookup. A concurrent rescan or scope
 // reset must not mix the old authorization decision with new paths.
 func (c catalogStore) titleFiles(ctx context.Context, updated time.Time, id string, access fileAccess) ([]mediaFile, error) {
+	return c.readTitleFiles(ctx, updated, id, access, false)
+}
+func (c catalogStore) readTitleFiles(ctx context.Context, updated time.Time, id string, access fileAccess, strmOnly bool) ([]mediaFile, error) {
 	rows, err := c.db.QueryContext(ctx, `SELECT f.library,f.path FROM local_file_paths f
 		JOIN snapshots s ON s.source=f.source WHERE f.source=? AND f.title=? AND s.updated=?`, localSource, id, updated.UnixNano())
 	if err != nil {
@@ -117,7 +123,7 @@ func (c catalogStore) titleFiles(ctx context.Context, updated time.Time, id stri
 		if err = rows.Scan(&f.LibraryID, &f.Path); err != nil {
 			return nil, err
 		}
-		if !access.candidate(f.location()) {
+		if strmOnly && !f.location().strm || !access.candidate(f.location()) {
 			continue
 		}
 		if len(files) >= 500 {

@@ -82,7 +82,8 @@ func sampleAnchor(l Library, roots []string) anchor {
 
 // Only the plugin's local SDK catalog can supply this path. Never open a
 // browser-provided path, follow a STRM link, fetch a URL, or read media.
-func sampleSTRM(dir string) string {
+func sampleSTRM(dir string) string { return sampleStream(dir, defaultVideoFormats) }
+func sampleStream(dir, formats string) string {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return ""
@@ -98,12 +99,17 @@ func sampleSTRM(dir string) string {
 		if !strings.EqualFold(path.Ext(e.Name()), ".strm") || !e.Type().IsRegular() {
 			continue
 		}
-		return readSTRM(root, e.Name())
+		if p := readStreamPath(root, e.Name(), formats); p != "" {
+			return p
+		}
 	}
 	return ""
 }
 
 func readSTRM(root *os.Root, name string) string {
+	return readStreamPath(root, name, defaultVideoFormats)
+}
+func readStreamPath(root *os.Root, name, formats string) string {
 	const limit = 8192
 	info, err := root.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
@@ -121,15 +127,21 @@ func readSTRM(root *os.Root, name string) string {
 	if err != nil || len(b) > limit {
 		return ""
 	}
-	return videoPath(string(b))
+	return streamPath(string(b), formats)
 }
 
-func videoPath(raw string) string {
+func videoPath(raw string) string { return streamPath(raw, defaultVideoFormats) }
+func streamPath(raw, formats string) string {
 	line := strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
 	if strings.ContainsAny(line, "\x00\r\n") {
 		return ""
 	}
-	if !strings.HasPrefix(line, "/") {
+	if strings.HasPrefix(line, "/") {
+		// Some local pointers also append playback parameters.
+		if i := strings.IndexAny(line, "?#"); i >= 0 {
+			line = line[:i]
+		}
+	} else {
 		u, err := url.Parse(line)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 			return ""
@@ -137,7 +149,7 @@ func videoPath(raw string) string {
 		// Drop credentials, host and query parameters before matching paths.
 		line = u.Path
 	}
-	if !browseDir(line) || !videoExt.MatchString(line) {
+	if !browseDir(line) || !allows(formats, line) || !validMediaName(path.Base(line)) {
 		return ""
 	}
 	return line
@@ -194,7 +206,7 @@ func infer(ctx context.Context, d DirectoryReader, p Profile, l Library) (Sugges
 		return Suggestion{}, errors.New("没有可用的作品目录，请在「补库」页刷新清单")
 	}
 	var remote string
-	target := sampleSTRM(a.dir)
+	target := sampleStream(a.dir, p.Videos())
 	if target != "" {
 		remote = driveDir(target, p.Roots)
 		if mapped := mapDir(p, a.dir); mapped != "" && targetMatches(p, a.dir, target, mapped) {
@@ -219,7 +231,7 @@ func infer(ctx context.Context, d DirectoryReader, p Profile, l Library) (Sugges
 		return Suggestion{}, err
 	}
 	for _, x := range entries {
-		if x == nil || x.Forbidden || x.Directory || x.FileType != 1 || !videoExt.MatchString(x.Name) || path.Base(x.Name) != x.Name || x.Full != "" && x.Full != path.Join(remote, x.Name) {
+		if x == nil || x.Forbidden || x.Directory || x.FileType != 1 || !allows(p.Videos(), x.Name) || path.Base(x.Name) != x.Name || x.Full != "" && x.Full != path.Join(remote, x.Name) {
 			continue
 		}
 		if target != "" && path.Base(target) != x.Name {
