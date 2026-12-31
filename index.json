@@ -10,6 +10,20 @@
       "homepage": "https://github.com/faroxdev/novaemby-plugins/tree/main/plugins/novamesh",
       "versions": [
         {
+          "version": "0.5.0",
+          "protocol": 1,
+          "minServerVersion": "0.18.13",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/faroxdev/novaemby-plugins/releases/download/novamesh-v0.5.0/novamesh-0.5.0.zip",
+          "sha256": "419fcbb2ef129010d8ee6e8726779897b82a6a107b477295b5cf780f72b0abf7",
+          "size": 14284785,
+          "changelog": "支持跨页批量补库、按入库事件更新本机差异和按批次管理任务。\n\n- 补库可全选本页、跨页勾选、统一接收目录和画质。每批最多 30 部、1,500 个文件。勾选后才显示批量操作，提交前仍需确认。\n- 任务按批次折叠，每页 10 批。可按状态筛选、展开查看文件，跨任务核对未完成的文件。已核验文件不会自动重试。\n- 手动和自动模式都响应所选库的新条目事件。仅核对相关作品和单集，不逐条重扫媒体库。增量记录仅用于本机核对，对外片单和文件索引仍以同步结果为准。\n- 精简补库、好友和目录设置页，保留现有主题、授权范围和秒传校验限制。",
+          "releasedAt": 1798688875
+        },
+        {
           "version": "0.4.0",
           "protocol": 1,
           "minServerVersion": "0.18.13",
