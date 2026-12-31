@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mzxya/novaemby-plugins/sdk"
@@ -31,9 +33,8 @@ func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
 		if report != nil {
 			report(kind, 0, 0)
 		}
-		seen := map[string]bool{}
-		// Episode numbers require individual host calls. Keep these serial
-		// and pace fast hosts so playback and other plugins get time too.
+		seen := catalogIDs{blocks: map[uint64]uint64{}, other: map[string]bool{}}
+		count := 0
 		var burst time.Time
 		for {
 			if err := ctx.Err(); err != nil {
@@ -47,11 +48,18 @@ func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
 				return errors.New("宿主分页游标异常，已停止同步")
 			}
 			for _, item := range page.Items {
+				if item.ID == "" || item.Type != kind || !slices.Contains(ids, item.LibraryID) || !seen.add(item.ID) {
+					return errNativeScope
+				}
+			}
+			for batch := range slices.Chunk(page.Items, 50) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if kind == "Episode" && len(seen)%50 == 0 {
-					if delay := 100*time.Millisecond - time.Since(burst); delay > 0 {
+				var details []*sdk.Item
+				if kind == "Episode" {
+					// Bound host load even on very fast local installations.
+					if delay := 25*time.Millisecond - time.Since(burst); delay > 0 {
 						select {
 						case <-ctx.Done():
 							return ctx.Err()
@@ -59,53 +67,51 @@ func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
 						}
 					}
 					burst = time.Now()
-				}
-				if item.ID == "" || seen[item.ID] || item.Type != kind || !slices.Contains(ids, item.LibraryID) {
-					return errNativeScope
-				}
-				seen[item.ID] = true
-				x := catalogItem{ID: item.ID, Name: item.Name, Path: item.Path, Year: item.Year, LibraryID: item.LibraryID}
-				if req.IncludeMediaInfo && slices.Contains(fileIDs, item.LibraryID) {
-					x.IndexFiles = true
-					for _, v := range item.MediaSources {
-						x.Versions = append(x.Versions, v.Path)
+					details, err = s.episodeDetails(ctx, batch)
+					if err != nil {
+						return err
 					}
 				}
-				if kind == "Episode" {
-					// The batch summary omits SeriesID and season/episode numbers.
-					// Only the optional episode pass needs a detail RPC.
-					d, err := s.host.Item(ctx, item.ID)
-					if err != nil || d == nil {
-						return errors.New("读取单集详情失败，请在宿主扫库完成后重试")
+				for i, item := range batch {
+					if err := ctx.Err(); err != nil {
+						return err
 					}
-					if d.ID != item.ID || d.LibraryID != item.LibraryID || d.Type != kind {
-						return errNativeScope
-					}
-					x.SeriesID = d.SeriesID
-					// Some hosts only populate the path in the paged summary.
-					if d.Path != "" {
-						x.Path = d.Path
-					}
-					if d.SeasonNumber != nil {
-						x.Season = *d.SeasonNumber
-					}
-					if d.EpisodeNumber != nil {
-						x.Episode = *d.EpisodeNumber
-					}
-					if d.EpisodeNumberEnd != nil {
-						x.EpisodeEnd = *d.EpisodeNumberEnd
-					}
-				} else {
-					for k, v := range item.ProviderIDs {
-						if strings.EqualFold(k, "tmdb") {
-							x.TMDB = v
+					x := catalogItem{ID: item.ID, Name: item.Name, Path: item.Path, Year: item.Year, LibraryID: item.LibraryID}
+					if req.IncludeMediaInfo && slices.Contains(fileIDs, item.LibraryID) {
+						x.IndexFiles = true
+						for _, v := range item.MediaSources {
+							x.Versions = append(x.Versions, v.Path)
 						}
 					}
+					if kind == "Episode" {
+						d := details[i]
+						x.SeriesID = d.SeriesID
+						// Some hosts only populate the path in the paged summary.
+						if d.Path != "" {
+							x.Path = d.Path
+						}
+						if d.SeasonNumber != nil {
+							x.Season = *d.SeasonNumber
+						}
+						if d.EpisodeNumber != nil {
+							x.Episode = *d.EpisodeNumber
+						}
+						if d.EpisodeNumberEnd != nil {
+							x.EpisodeEnd = *d.EpisodeNumberEnd
+						}
+					} else {
+						for k, v := range item.ProviderIDs {
+							if strings.EqualFold(k, "tmdb") {
+								x.TMDB = v
+							}
+						}
+					}
+					visit(x)
+					count++
 				}
-				visit(x)
 			}
 			if report != nil {
-				report(kind, len(seen), 0)
+				report(kind, count, 0)
 			}
 			if !page.HasMore {
 				return ctx.Err()
@@ -113,6 +119,58 @@ func (s sdkCatalog) reader(ids, fileIDs []string) catalogBrowse {
 			req.Cursor = page.NextCursor
 		}
 	}
+}
+
+// Numeric host IDs are usually clustered. A sparse bitmap keeps exact
+// overlap detection without retaining a string for every episode.
+type catalogIDs struct {
+	blocks map[uint64]uint64
+	other  map[string]bool
+}
+
+func (s catalogIDs) add(id string) bool {
+	if n, err := strconv.ParseUint(id, 10, 64); err == nil && (len(id) == 1 || id[0] != '0') {
+		block, bit := n/64, uint64(1)<<(n%64)
+		if s.blocks[block]&bit != 0 {
+			return false
+		}
+		s.blocks[block] |= bit
+		return true
+	}
+	if s.other[id] {
+		return false
+	}
+	s.other[id] = true
+	return true
+}
+
+// The SDK list omits the series ID and episode numbers. Fetch a bounded
+// window concurrently, but visit it in catalog order on the scanning goroutine.
+func (s sdkCatalog) episodeDetails(parent context.Context, batch []sdk.CatalogItem) ([]*sdk.Item, error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	out := make([]*sdk.Item, len(batch))
+	var wg sync.WaitGroup
+	const workers = 4
+	for start := range min(workers, len(batch)) {
+		wg.Go(func() {
+			for i := start; i < len(batch) && ctx.Err() == nil; i += workers {
+				item := batch[i]
+				d, err := s.host.Item(ctx, item.ID)
+				if err != nil || d == nil {
+					cancel(errors.New("读取单集详情失败，请在宿主扫库完成后重试"))
+					return
+				}
+				if d.ID != item.ID || d.LibraryID != item.LibraryID || d.Type != item.Type {
+					cancel(errNativeScope)
+					return
+				}
+				out[i] = d
+			}
+		})
+	}
+	wg.Wait()
+	return out, context.Cause(ctx)
 }
 
 // Verify a candidate against the live host before preview, submission and

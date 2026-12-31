@@ -15,11 +15,25 @@ const directory = mkdtempSync(join(tmpdir(), "novamesh-"));
 const tls = {cert: readFileSync(cert), key: readFileSync(key)};
 const base = "/novamesh";
 const peers = [];
+// Optional Linux stress case. Pass --large after the key, inside the same
+// memory-limited container. Generate one SDK page at a time.
+const large = process.argv.includes("--large");
+function catalogPage(type, {cursor = 0, limit}) {
+  const count = {Movie:10000,Series:5000,Episode:100000}[type];
+  const nextCursor = Math.min(count, cursor+limit);
+  const items = Array.from({length:nextCursor-cursor}, (_,i) => {
+    const n = cursor+i+1;
+    const dir = "/ssd/strm/剧集/巡游星海 ("+n+")/";
+    return {type,id:String(n+{Movie:200000,Series:100000,Episode:0}[type]),libraryId:"7",
+      name:"巡游星海 "+n,providerIds:{Tmdb:String(n)},path:dir+(type==="Series"?"":"sample.strm")};
+  });
+  return {items,nextCursor,hasMore:nextCursor<count};
+}
 
 async function host(name, movie, episode) {
   const dataDir = join(directory, name);
   const pending = new Map();
-  let child, seq = 0, reads = 0;
+  let child, seq = 0, reads = 0, details = 0;
   const send = msg => child.stdin.write(JSON.stringify({jsonrpc:"2.0", ...msg}) + "\n");
   const rpc = (method, params) => new Promise((resolve, reject) => {
     const id = ++seq;
@@ -39,10 +53,19 @@ async function host(name, movie, episode) {
         reads++;
         const [type] = params.types;
         assert.deepEqual(params.libraryIds, ["7"]);
+        if (large) return send({id,result:catalogPage(type,params)});
         const tmdb = type === "Movie" ? movie : "50";
         const item = {libraryId:"7", type, name:name+type, id:type+"-1", providerIds:{Tmdb:tmdb}};
         send({id,result:{items:[item],hasMore:false}});
       } else if (method === "host.item") {
+        if (large) {
+          details++;
+          const n = Number(params.itemId)-1;
+          const series = 1+Math.floor(n/20);
+          return send({id,result:{libraryId:"7",type:"Episode",id:params.itemId,seriesId:String(100000+series),
+            seasonNumber:1,episodeNumber:n%20+1,
+            path:"/ssd/strm/剧集/巡游星海 ("+series+")/Season 01/巡游星海.S01E"+String(n%20+1).padStart(2,"0")+".strm"}});
+        }
         assert.equal(params.itemId,"Episode-1");
         send({id,result:{libraryId:"7", type:"Episode", id:params.itemId, seriesId:"Series-1",
           seasonNumber:1, episodeNumber:episode}});
@@ -95,6 +118,20 @@ async function host(name, movie, episode) {
   assert.match(await guide(),/勾选/);
   await admin("/settings/profile",{section:"identity",alias:name,public:origin,minutes:"0",indexEpisodes:"on"});
   const selection=(await admin("/settings")).match(/name="selection" value="([^"]+)"/)[1];
+  if (large) {
+    for (let pass=1; pass<=2; pass++) {
+      const start = Date.now();
+      if (pass===1) await admin("/settings/libraries",{library:"7",selection});
+      else await admin("/refresh",{});
+      while ((await guide()).includes("片单同步中")) await wait(200);
+      assert.match(await guide(),/邀请链接/);
+      assert.equal(details,pass*100000);
+      const peak = readFileSync("/proc/"+child.pid+"/status","utf8").match(/VmHWM:\s+(\d+)/)[1]/1024;
+      console.log({pass,details,elapsedSeconds:(Date.now()-start)/1000,peakRSSMiB:peak});
+      assert.ok(peak<256);
+    }
+    return;
+  }
   await admin("/settings/libraries",{library:"7",selection});
   for (let i=0;i<100 && !(await guide()).includes("邀请链接");i++) await wait(50);
   assert.match(await guide(),/邀请链接/);
@@ -107,8 +144,7 @@ async function host(name, movie, episode) {
   return {admin,restart,guide};
 }
 
-const timeout = setTimeout(()=>{throw Error("Bundle test timed out")},30000);
-try {
+async function smoke() {
   const a = await host("alpha","11",1);
   const b = await host("beta","22",2);
   const invite = await a.admin("/friends/create",{});
@@ -135,6 +171,12 @@ try {
     assert.match(await self.admin("/peer-sync?peer="+other,{}),/已同步好友片单/);
   }
   console.log("Packaged plugin passed setup, manual sync, HTTPS pairing, episode comparison and restart.");
+}
+
+const timeout = setTimeout(()=>{throw Error("Bundle test timed out")},large ? 360000 : 30000);
+try {
+  if (large) await host("alpha","11",1);
+  else await smoke();
 } finally {
   await Promise.all(peers.map(close=>close()));
   rmSync(directory,{recursive:true,force:true});
